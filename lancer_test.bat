@@ -7,15 +7,15 @@ cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 (
   echo Python n'est pas installe.
-  echo Installez Python 3.12 depuis https://www.python.org/downloads/windows/
-  echo en cochant "Add python.exe to PATH", puis relancez ce fichier.
+  echo Installez Python 3.13 : winget install Python.Python.3.13
+  echo dans le Terminal Windows, puis relancez ce fichier.
   pause
   exit /b 1
 )
 
 if not exist ".venv\Scripts\python.exe" (
   echo Premiere installation, patientez quelques minutes...
-  py -3.12 -m venv .venv 2>nul || py -3 -m venv .venv
+  py -3.13 -m venv .venv 2>nul || py -3 -m venv .venv
   if errorlevel 1 goto erreur
 )
 ".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -r requirements.txt

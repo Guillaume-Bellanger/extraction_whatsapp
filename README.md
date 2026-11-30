@@ -57,8 +57,8 @@ L'outil **lit seulement** : il ne modifie, ne déplace et ne supprime aucun fich
 
 ### Installation (une seule fois)
 
-1. Installer **Python 3.12** depuis <https://www.python.org/downloads/windows/>
-   en cochant **« Add python.exe to PATH »**.
+1. Installer **Python 3.13** : clic droit sur Démarrer → **Terminal**, puis
+   `winget install Python.Python.3.13`. Fermer le Terminal ensuite.
 2. Télécharger ce dépôt (bouton vert **Code → Download ZIP**) et le dézipper, par exemple dans
    `C:\GestionPatients\Application`. **Pas dans OneDrive.**
 
