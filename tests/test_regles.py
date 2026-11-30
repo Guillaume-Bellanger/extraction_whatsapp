@@ -129,3 +129,76 @@ def test_jamais_d_ecrasement(tmp_path):
     (tmp_path / "A_B_2026.pdf").write_text("x")
     (tmp_path / "A_B_2026_2.pdf").write_text("x")
     assert chemin_libre(tmp_path, "A_B_2026.pdf").name == "A_B_2026_3.pdf"
+
+
+# ---------------------------------------------------------------- v2 : formats et tri
+
+from gestion_patients.anonymisation import squelette
+from gestion_patients.classification import classer
+from gestion_patients.doublons import CONTENU, IDENTIQUE, VISUEL, comparer, empreinte_visuelle
+
+
+def test_m_sans_point():
+    p = patient_ordonnance(["Docteur A. TEST", "M DUBOIS Pierre", "Le 03/11/2026"])
+    assert (p.nom, p.prenom, p.civilite, p.fiable) == ("DUBOIS", "Pierre", "M", True)
+
+
+def test_libelles_nom_prenom():
+    lignes = ["Dr Paul TEST  RPPS 1010", "Nom : ROUSSEAU   Prénom : Léa", "Date : 05/11/2026", "Soins infirmiers"]
+    r = analyser_texte(lignes)
+    assert r.nom_propose == "ROUSSEAU_LEA_2026-11-05.pdf"
+    assert r.statut == CLASSE
+
+
+def test_date_seule_en_debut_de_ligne_fiable():
+    v = date_prescription(["Dr TEST", "Le 12/11/2026", "Pansement à domicile"], AUJ)
+    assert v.valeur == date(2026, 11, 12) and v.fiable
+
+
+def test_date_de_fin_de_soins_ignoree():
+    v = date_prescription(["Paris, le 02/11/2026", "Soins jusqu'au 30/11/2026"], AUJ)
+    assert v.valeur == date(2026, 11, 2) and v.fiable
+
+
+def test_cours_infirmier_ignore():
+    cours = ["Le pansement simple", "L'IDE réalise les soins à domicile", "Injection sous-cutanée",
+             "Prise de sang : matériel", "Pilulier et glycémie capillaire"]
+    assert classer(cours)[0] == "autre"
+
+
+def test_note_avec_patient_sans_prescripteur_ignoree():
+    note = ["Mme Dupont pansement 8h", "M Martin injection", "prise de sang 7h30 à domicile"]
+    assert classer(note)[0] == "autre"
+
+
+def test_mutuelle_libelle_beneficiaire():
+    lignes = ["Carte mutuelle  Tiers payant", "N° adhérent 123", "Bénéficiaire : GIRARD Julie",
+              "Période de validité du 01/01/2027 au 31/12/2027"]
+    r = analyser_texte(lignes)
+    assert r.nom_propose == "GIRARD_JULIE_2027.pdf"
+
+
+def test_squelette_sans_nom_ni_chiffre():
+    sq = squelette(["Madame Claire MARTIN, née le 12/03/1951", "Thiais, le 27 novembre 2026"])
+    assert sq == ["Madame Xxx XXX, née le 99/99/9999", "Xxx, le 99 novembre 9999"]
+
+
+class _R:
+    def __init__(self, empreinte="", dhash=None, nom=None, lignes=()):
+        self.empreinte, self.dhash, self.nom_propose, self.lignes = empreinte, dhash, nom, list(lignes)
+
+
+def test_doublons():
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (600, 800), "white")
+    ImageDraw.Draw(img).rectangle((50, 50, 400, 300), fill="black")
+    recompressee = img.resize((300, 400))
+    texte = ["Docteur TEST", "Paris, le 02/11/2026", "Monsieur DUBOIS Pierre", "pansement tous les jours"]
+    a = _R("h1", empreinte_visuelle(img), "DUBOIS_PIERRE_2026-11-02.pdf", texte)
+    assert comparer(a, _R("h1"))[0] == IDENTIQUE
+    assert comparer(a, _R("h2", empreinte_visuelle(recompressee), None, texte))[0] == VISUEL
+    # même miniature mais texte différent : surtout PAS un doublon
+    assert comparer(a, _R("h2", empreinte_visuelle(recompressee), None, ["autre chose"]))[0] is None
+    assert comparer(a, _R("h3", 0, "DUBOIS_PIERRE_2026-11-02.pdf", texte))[0] == CONTENU
+    autre_ordo = ["Docteur TEST", "Paris, le 02/11/2026", "Monsieur DUBOIS Pierre", "injection insuline matin soir"]
+    assert comparer(a, _R("h4", 0, "DUBOIS_PIERRE_2026-11-02.pdf", autre_ordo))[0] is None

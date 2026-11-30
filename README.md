@@ -11,6 +11,15 @@ les renomme et les range.
 
 En cas de doute, le document va dans `A_VERIFIER` : on préfère demander que se tromper.
 
+Doublons :
+
+| Cas | Détection | Traitement |
+|---|---|---|
+| Même fichier | empreinte SHA-256 | ignoré |
+| Même image recompressée par WhatsApp | empreinte visuelle (dHash) **et** texte quasi identique | ignoré |
+| Autre photo du même document | même nom proposé et texte très proche | à vérifier |
+| Deux documents différents, même patient, même jour | même nom, texte différent | classé avec le suffixe `_2` |
+
 ## État du projet
 
 - [x] Spécification
@@ -46,6 +55,8 @@ puis fonctionne hors ligne.
 | `gestion_patients/extraction.py` | patient, date « Ville, le … », année de validité |
 | `gestion_patients/nommage.py` | nom de fichier, jamais d'écrasement |
 | `gestion_patients/analyse.py` | enchaînement et décision : classé / à vérifier / ignoré |
+| `gestion_patients/doublons.py` | doublons : fichier identique, image recompressée, autre photo du même document |
+| `gestion_patients/anonymisation.py` | « squelette » anonyme d'un document (mise en page sans noms ni chiffres) |
 | `outil_test.py` | outil de test : rapport HTML local, lecture seule |
 
 ## Outil de test (étape actuelle)
@@ -77,7 +88,10 @@ environ 2 à 5 secondes par photo. Le rapport s'ouvre tout seul dans le navigate
 
 1. Pour chaque document détecté : cocher son **vrai type**, puis si le **nom proposé est exactement juste**.
 2. Dans **Fichiers ignorés** : cocher seulement ceux qui étaient en fait une ordonnance ou une mutuelle.
-3. Cliquer sur **Copier le résumé anonyme** : ce texte ne contient que des chiffres, il peut être partagé.
+3. Pour les **doublons** signalés : indiquer si c'est vraiment le même document.
+4. Cliquer sur **Copier le résumé anonyme** : ce texte ne contient que des chiffres, il peut être partagé.
+5. Cliquer sur **Export de structure**, relire, puis copier : la mise en page des documents mal lus,
+   où chaque mot spécifique devient `Xxx` / `XXX` et chaque chiffre `9`.
 
 Les réponses sont mémorisées dans le navigateur si on ferme la page.
 

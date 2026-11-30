@@ -1,7 +1,11 @@
 """Détermine si un document est une ordonnance, une mutuelle, ou autre chose.
 
-Principe : un faisceau d'indices pondérés. Une photo de famille ne contient
-aucun de ces mots ; une ordonnance n'a pas toujours le titre « ORDONNANCE ».
+Principe : un faisceau d'indices pondérés, plus des conditions de structure.
+Les cours et notes d'infirmière contiennent le même vocabulaire qu'une
+ordonnance (pansement, injection, IDE…) : le vocabulaire seul ne suffit donc
+pas. Une ordonnance doit aussi avoir un prescripteur ET (un patient OU une
+date « Ville, le … »). Une mutuelle doit avoir des marqueurs propres aux
+attestations (tiers payant, AMC, période de validité, adhérent…).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ INDICES_ORDONNANCE = [
 
 INDICES_MUTUELLE = [
     (r"tiers payant", 3),
-    (r"\bmutuelle\b|\bmutualiste\b|complementaire sante", 2),
+    (r"\bmutuelle\b|\bmutualiste\b|complementaire sante|organisme complementaire", 2),
     (r"validite", 2),
     (r"\bamc\b", 2),
     (r"adherent", 2),
@@ -40,6 +44,12 @@ INDICES_MUTUELLE = [
     (r"\b(phar|pharma|med|mede|hosp|opti|dent|audi|svil|tran|cste|exte)\b", 1),
     (r"\bpec\b", 1),
 ]
+
+# Conditions de structure
+PRESCRIPTEUR = r"\bdocteur\b|\bdr\.? ?[a-z]|\brpps\b|\badeli\b|\bfiness\b|\bmedecin\b|\bpr\.? [a-z]"
+PATIENT = r"\b(monsieur|madame|mme|mlle|mademoiselle|mr)\b|\bm\.? [a-z]|\bnom\s*:|\bpatient"
+DATE_LE = r"\ble\s*\d{1,2}\s*([/.\-]\s*\d{1,2}|1?er|[a-z]{3,})"
+MARQUEURS_MUTUELLE = r"tiers payant|\bamc\b|validite|adherent|beneficiaire|mutuelle|mutualiste|complementaire"
 
 SEUIL_CERTAIN = 5
 SEUIL_DOUTE = 3
@@ -54,9 +64,21 @@ def classer(lignes: list[str]) -> tuple[str, int, int, bool]:
     texte = normaliser(" \n ".join(lignes))
     so = _score(texte, INDICES_ORDONNANCE)
     sm = _score(texte, INDICES_MUTUELLE)
+
+    structure_ordo = bool(re.search(PRESCRIPTEUR, texte)) and bool(
+        re.search(PATIENT, texte) or re.search(DATE_LE, texte))
+    structure_mut = len(set(re.findall(MARQUEURS_MUTUELLE, texte))) >= 2
+    if not structure_ordo:
+        so = min(so, SEUIL_DOUTE - 1)
+    if not structure_mut:
+        sm = min(sm, SEUIL_DOUTE - 1)
+
     meilleur = max(so, sm)
     if meilleur < SEUIL_DOUTE:
         return AUTRE, so, sm, True
     type_ = ORDONNANCE if so >= sm else MUTUELLE
     certain = meilleur >= SEUIL_CERTAIN and abs(so - sm) >= 3
+    # Un cours ou une note est long ; une ordonnance tient en quelques dizaines de lignes.
+    if type_ == ORDONNANCE and len(lignes) > 70:
+        certain = False
     return type_, so, sm, certain

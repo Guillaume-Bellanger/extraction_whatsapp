@@ -58,10 +58,20 @@ class Valeur:
     raison: str = ""
 
 
-def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Valeur:
-    """La date de prescription suit la formule « <Ville>, le <date> ».
+_EXCLURE_AVANT = re.compile(
+    r"\bnee?s?\b|\bne\(e\)|naissance|\bddn\b"           # date de naissance
+    r"|jusqu|\bau\s*$|\bdu\s*$|a partir|a compter"       # bornes d'une durée de soins
+    r"|rdv|rendez|operation|intervention|opere|chirurgi|hospitalis|edite|imprime"
+)
+_FORMULE_FORTE = re.compile(
+    r"([a-z]\s*,\s*le|\bfait\b.{0,30}\ble|\bdate\s*(de prescription|d'edition)?\s*:?)\s*$")
 
-    On écarte les dates de naissance (« Né(e) le ») et les dates impossibles.
+
+def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Valeur:
+    """La date de prescription : « <Ville>, le <date> », « Fait à …, le », « Date : … ».
+
+    On écarte les dates de naissance, les bornes de durée (« jusqu'au »), les dates
+    d'opération ou de rendez-vous, et les dates impossibles.
     """
     aujourdhui = aujourdhui or date.today()
     candidats = []  # (score, ordre, date)
@@ -69,11 +79,11 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
         n = normaliser(ligne)
         for d, pos in trouver_dates(n):
             avant = n[max(0, pos - 30):pos]
-            if re.search(r"\bnee?s?\b|\bne\(e\)|naissance|\bddn\b", avant):
+            if _EXCLURE_AVANT.search(avant):
                 continue
             if d > aujourdhui + timedelta(days=2) or d < aujourdhui - timedelta(days=3 * 365):
                 continue
-            if re.search(r"[a-z]\s*,\s*le\s*$", avant):
+            if _FORMULE_FORTE.search(avant):
                 score = 3
             elif re.search(r"\ble\s*$", avant):
                 score = 2
@@ -82,14 +92,17 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
             candidats.append((score, i, d))
     if not candidats:
         return Valeur(None, False, "date de prescription introuvable")
+    distinctes = {c[2] for c in candidats}
     meilleur = max(c[0] for c in candidats)
-    retenus = sorted({c[2] for c in candidats if c[0] == meilleur})
+    retenus = {c[2] for c in candidats if c[0] == meilleur}
     d = min((c for c in candidats if c[0] == meilleur), key=lambda c: c[1])[2]
     if meilleur == 3 and len(retenus) == 1:
         return Valeur(d, True)
     if meilleur == 3:
         return Valeur(d, False, "plusieurs dates « Ville, le … » différentes")
-    return Valeur(d, False, "date trouvée sans la formule « Ville, le … »")
+    if len(distinctes) == 1 and meilleur >= 2:
+        return Valeur(d, True)  # « Le 27/11/2026 » seule date plausible du document
+    return Valeur(d, False, "date incertaine (plusieurs dates sans formule « Ville, le … »)")
 
 
 def annee_validite(lignes: list[str]) -> Valeur:
@@ -133,8 +146,10 @@ MOTS_EXCLUS = {
     "prenom", "beneficiaire", "beneficiaires", "assure", "social", "tiers", "payant",
     "reseau", "conventionne", "operateur", "code", "cle", "nss", "du", "de", "la",
     "le", "et", "rg", "ss", "amc", "csr", "contrat",
-    # en-têtes d'ordonnance
-    "docteur", "dr", "ordonnance", "patient", "patiente",
+    # en-têtes d'ordonnance et civilités
+    "docteur", "dr", "ordonnance", "patient", "patiente", "madame", "monsieur",
+    "mademoiselle", "mme", "mlle", "mr", "enfant", "bebe", "titulaire", "assuree",
+    "adherent", "adherente", "numero",
 }
 
 
@@ -191,23 +206,58 @@ def _segment_patient(ligne: str) -> str:
     return ligne[:m.start()] if m else ligne
 
 
+_M_SANS_POINT = re.compile(r"(?<![A-Za-zÀ-ÖØ-öø-ÿ])M\.?\s+(?=[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ'\-]+\b)")
+_LIBELLE_NOM = re.compile(r"\bnom(?:\s+(?:de naissance|d'usage|du patient|de famille|marital))?\s*:\s*", re.I)
+_LIBELLE_PRENOM = re.compile(r"\bpr[eé]noms?\s*:\s*", re.I)
+_LIBELLE_PATIENT = re.compile(r"\b(?:patient|patiente|beneficiaire|assure|assuree|titulaire)\s*(?:\(e\))?\s*:\s*", re.I)
+
+
+def _apres_libelle(ligne: str, motif: re.Pattern) -> list[str] | None:
+    """Mots qui suivent un libellé (« Nom : DUPONT »), en s'arrêtant au libellé suivant."""
+    m = motif.search(sans_accents(ligne))
+    if not m:
+        return None
+    reste = ligne[m.end():]
+    reste = re.split(r"\b(?:pr[eé]noms?|nom|n[ée]e?|date|sexe|age|adresse)\b\s*[:(]", reste, flags=re.I)[0]
+    return _mots(_segment_patient(reste)) or None
+
+
+def patient_par_libelles(lignes: list[str]) -> Patient | None:
+    """« Nom : DUPONT  Prénom : Marie » (logiciels médicaux, formulaires)."""
+    nom = prenom = None
+    for ligne in lignes:
+        if nom is None:
+            nom = _apres_libelle(ligne, _LIBELLE_NOM)
+        if prenom is None:
+            prenom = _apres_libelle(ligne, _LIBELLE_PRENOM)
+    if nom:
+        return Patient(nom=" ".join(nom), prenom=" ".join(prenom) if prenom else None, fiable=True)
+    return None
+
+
 def patient_ordonnance(lignes: list[str]) -> Patient:
+    p = patient_par_libelles(lignes)
+    if p:
+        return p
     for i, ligne in enumerate(lignes):
         n = sans_accents(ligne).lower()
         if re.search(r"\b(docteur|dr)\b", n):
             continue
         m = _CIV_RE.search(n)
-        if not m:
-            continue
-        civ = CIVILITES[m.group(1)]
-        reste = _segment_patient(ligne[m.end():])
-        mots = _mots(reste)
+        if m:
+            civ, fin = CIVILITES[m.group(1)], m.end()
+        else:
+            m = _M_SANS_POINT.search(ligne) or _LIBELLE_PATIENT.search(sans_accents(ligne))
+            if not m:
+                continue
+            civ, fin = ("M" if m.re is _M_SANS_POINT else None), m.end()
+        mots = _mots(_segment_patient(ligne[fin:]))
         if not mots and i + 1 < len(lignes):  # nom écrit sur la ligne suivante
             mots = _mots(_segment_patient(lignes[i + 1]))
         if not mots:
             continue
         # « Monsieur Jean DUPONT » : prénom puis nom dans un courrier de médecin
-        p = separer_nom_prenom(mots, ordre_nom_dabord=False)
+        p = separer_nom_prenom(mots[:5], ordre_nom_dabord=False)
         p.civilite = civ
         return p
     # Repli : la ligne juste avant « Né(e) le … »
@@ -219,24 +269,48 @@ def patient_ordonnance(lignes: list[str]) -> Patient:
                 p.fiable = False
                 p.raison = "nom trouvé sans civilité (au-dessus de « Né(e) le »)"
                 return p
-    return Patient(raison="patient introuvable (pas de Madame/Monsieur)")
+    return Patient(raison="patient introuvable (ni civilité, ni « Nom : »)")
+
+
+def _candidat_nom(mots: list[str]) -> bool:
+    """Ressemble à « DUPONT MARIE » / « Marie DUPONT » : 2 à 5 mots, au moins un en capitales."""
+    mots = [m for m in mots if len(m) >= 2]
+    return 2 <= len(mots) <= 5 and any(_est_majuscule(m) for m in mots)
 
 
 def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None) -> Patient:
-    """Bénéficiaire(s) listés sous l'en-tête « Nom - Prénom » / « Bénéficiaire »."""
-    debut = None
+    """Bénéficiaire(s) d'une carte ou attestation de mutuelle.
+
+    Sources, dans l'ordre : tableau sous l'en-tête « Nom - Prénom » / « Bénéficiaire(s) »,
+    puis libellés « Nom : », « Bénéficiaire : », « Assuré : », « Titulaire : ».
+    """
+    candidats: list[list[str]] = []
+
+    def ajouter(mots):
+        mots = [m for m in mots if len(m) >= 2]
+        if _candidat_nom(mots) and " ".join(mots) not in {" ".join(c) for c in candidats}:
+            candidats.append(mots)
+
     for i, l in enumerate(lignes):
         n = normaliser(l)
         if ("nom" in n and "prenom" in n) or "beneficiaire" in n:
-            debut = i
+            # suite de la ligne d'en-tête (l'OCR fusionne parfois en-tête et première ligne)
+            m = re.search(r"(pr[eé]noms?|b[ée]n[ée]ficiaires?(\s*\(s\))?)", l, re.I)
+            if m:
+                ajouter(_mots(_segment_patient(l[m.end():])))
+            for suivante in lignes[i + 1:i + 10]:
+                ajouter(_mots(_segment_patient(suivante)))
             break
-    if debut is None:
-        return Patient(raison="tableau des bénéficiaires introuvable")
-    candidats: list[list[str]] = []
-    for l in lignes[debut + 1:debut + 10]:
-        mots = [m for m in _mots(_segment_patient(l)) if len(m) >= 2]
-        if len(mots) >= 2 and sum(_est_majuscule(m) for m in mots) >= 1:
-            candidats.append(mots)
+    if not candidats:
+        p = patient_par_libelles(lignes)
+        if p:
+            p.fiable = bool(p.prenom)
+            p.raison = "" if p.fiable else "prénom introuvable"
+            return p
+        for l in lignes:
+            mots = _apres_libelle(l, _LIBELLE_PATIENT)
+            if mots:
+                ajouter(mots)
     textes = [" ".join(c) for c in candidats]
     if not candidats:
         return Patient(raison="aucun bénéficiaire lisible")
