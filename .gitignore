@@ -1,0 +1,17 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# JAMAIS de données patients dans le dépôt
+rapport_test/
+rapport_test_*.html
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.pdf
+Entree/
+Documents/
