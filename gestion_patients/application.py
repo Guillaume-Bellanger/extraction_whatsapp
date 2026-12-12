@@ -16,9 +16,10 @@ import socket
 import sys
 import threading
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 
-from .config import RACINE_DEFAUT, charger
+from .config import RACINE_DEFAUT, charger, prochaine_echeance
 from .journal import Journal
 from .traitement import Traitement
 
@@ -73,20 +74,41 @@ class Application:
             except OSError:
                 return
 
+    def verifier(self) -> None:
+        """Une vérification du dossier Entree, puis libération du moteur de lecture."""
+        try:
+            bilan = self.traitement.passe()
+            log.info("Vérification terminée : %s", bilan)
+            if bilan.nouveaux_en_attente or bilan.erreurs:
+                self.evenements.put("nouveaux")
+            if bilan.classes:
+                self.evenements.put("classes")
+        except Exception:
+            log.exception("Erreur pendant la vérification")
+        finally:
+            self.traitement.liberer_moteur()
+
     def surveiller(self) -> None:
-        log.info("Surveillance de %s (fichiers reçus depuis le %s)",
-                 self.emp.entree, self.reglages.traiter_depuis)
+        """Une vérification à l'ouverture de session, puis une par jour à l'heure choisie.
+
+        On consulte l'horloge chaque minute (et non une longue attente) : si le PC était
+        en veille à l'heure prévue, la vérification se fait dès le réveil.
+        """
+        log.info("Dossier surveillé : %s · vérification quotidienne à %s · fichiers reçus depuis le %s",
+                 self.emp.entree, self.reglages.heure_verification, self.reglages.traiter_depuis)
+        if self.reglages.verifier_au_demarrage:
+            self.verifier()
+        echeance = prochaine_echeance(self.reglages.heure_verification, datetime.now())
         while not self.arret.is_set():
-            try:
-                bilan = self.traitement.passe()
-                if bilan.nouveaux_en_attente or bilan.erreurs:
-                    self.evenements.put("nouveaux")
-                if bilan.classes:
-                    self.evenements.put("classes")
-            except Exception:
-                log.exception("Erreur pendant la surveillance")
-            self.reveil.wait(self.reglages.intervalle_secondes)
-            self.reveil.clear()
+            demande = self.reveil.wait(60)
+            if self.arret.is_set():
+                break
+            if demande:                               # « Vérifier maintenant »
+                self.reveil.clear()
+                self.verifier()
+            elif datetime.now() >= echeance:
+                self.verifier()
+                echeance = prochaine_echeance(self.reglages.heure_verification, datetime.now())
 
     # -------------------------------------------------------------- icône
 

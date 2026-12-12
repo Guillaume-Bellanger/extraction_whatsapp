@@ -63,6 +63,10 @@ class Traitement:
             self._moteur = MoteurOCR()
         return self._moteur
 
+    def liberer_moteur(self) -> None:
+        """Entre deux vérifications quotidiennes, inutile de garder le moteur en mémoire."""
+        self._moteur = None
+
     # ---------------------------------------------------------------- arrivée
 
     def fichiers_a_traiter(self) -> list[Path]:

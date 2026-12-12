@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 RACINE_DEFAUT = Path(r"C:\GestionPatients") if os.name == "nt" else Path.home() / "GestionPatients"
@@ -26,8 +27,11 @@ class Reglages:
     # Ne traiter que les fichiers reçus à partir de cette date (AAAA-MM-JJ).
     # Fixée au premier lancement : l'historique WhatsApp n'est pas repris.
     traiter_depuis: str = ""
-    # Délai entre deux passages sur le dossier d'entrée, en secondes.
-    intervalle_secondes: int = 15
+    # Une vérification par jour à cette heure (HH:MM), en fin de tournée, quand le
+    # téléphone est rentré sur le Wi-Fi et que Syncthing a tout synchronisé.
+    heure_verification: str = "19:00"
+    # Vérifier aussi à l'ouverture de session (si le PC était éteint à l'heure prévue).
+    verifier_au_demarrage: bool = True
     # Sauvegarde (étape suivante du projet)
     dossier_sauvegarde: str = ""
 
@@ -74,8 +78,17 @@ def charger(racine: Path = RACINE_DEFAUT) -> tuple[Emplacements, Reglages]:
         for k, v in donnees.items():
             if hasattr(reglages, k):
                 setattr(reglages, k, v)
+    if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(reglages.heure_verification)):
+        reglages.heure_verification = "19:00"     # valeur illisible : on revient au défaut
     if not reglages.traiter_depuis:
         reglages.traiter_depuis = date.today().isoformat()
     emp.fichier_reglages.write_text(json.dumps(asdict(reglages), indent=2, ensure_ascii=False),
                                     encoding="utf-8")
     return emp, reglages
+
+
+def prochaine_echeance(heure: str, maintenant: datetime) -> datetime:
+    """Prochaine vérification à l'heure « HH:MM » (aujourd'hui si elle n'est pas passée, sinon demain)."""
+    h, m = (int(x) for x in heure.split(":"))
+    echeance = maintenant.replace(hour=h, minute=m, second=0, microsecond=0)
+    return echeance if echeance > maintenant else echeance + timedelta(days=1)

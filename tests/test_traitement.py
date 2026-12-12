@@ -172,3 +172,13 @@ def test_validation_refusee_si_incomplete(env):
     with pytest.raises(ValueError):
         t.valider(doc["id"], "ordonnance", "DUBOIS", "", None, None)
     assert len(journal.en_attente()) == 1
+
+
+def test_prochaine_echeance():
+    from datetime import datetime
+
+    from gestion_patients.config import prochaine_echeance
+
+    assert prochaine_echeance("19:00", datetime(2026, 12, 12, 8, 30)) == datetime(2026, 12, 12, 19, 0)
+    assert prochaine_echeance("19:00", datetime(2026, 12, 12, 19, 0)) == datetime(2026, 12, 13, 19, 0)
+    assert prochaine_echeance("07:45", datetime(2026, 12, 31, 22, 0)) == datetime(2027, 1, 1, 7, 45)
