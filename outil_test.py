@@ -27,28 +27,13 @@ from pathlib import Path
 from gestion_patients.analyse import (A_VERIFIER, CLASSE, DOUBLON, ERREUR, IGNORE, Resultat,
                                       analyser, decider, marquer_doublons)
 from gestion_patients.anonymisation import squelette
-from gestion_patients.ocr import EXTENSIONS_ACCEPTEES, MoteurOCR, charger_pages
+from gestion_patients.ocr import MoteurOCR, charger_pages
 from gestion_patients.texte import normaliser
-
-NOM_WHATSAPP = re.compile(r"-(20\d{6})-WA\d+", re.IGNORECASE)  # IMG-20261130-WA0012.jpg
-
-
-def date_reception(chemin: Path) -> date:
-    m = NOM_WHATSAPP.search(chemin.name)
-    if m:
-        try:
-            return datetime.strptime(m.group(1), "%Y%m%d").date()
-        except ValueError:
-            pass
-    return date.fromtimestamp(chemin.stat().st_mtime)
-
+from gestion_patients.whatsapp import date_reception, est_candidat
 
 def lister(dossier: Path, depuis: date | None, maximum: int | None) -> list[Path]:
     """Fichiers à analyser, du plus ANCIEN au plus récent (ordre d'arrivée)."""
-    fichiers = [p for p in dossier.rglob("*")
-                if p.is_file() and p.suffix.lower() in EXTENSIONS_ACCEPTEES
-                and not p.name.startswith(".")
-                and ".stfolder" not in p.parts and ".stversions" not in p.parts]
+    fichiers = [p for p in dossier.rglob("*") if est_candidat(p)]
     if depuis:
         fichiers = [p for p in fichiers if date_reception(p) >= depuis]
     fichiers.sort(key=lambda p: (date_reception(p), p.name), reverse=True)

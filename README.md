@@ -24,9 +24,50 @@ Doublons :
 
 - [x] Spécification
 - [x] Synchronisation téléphone → PC (Syncthing-Fork, en sens unique)
-- [ ] **Outil de test OCR** ← étape actuelle
-- [ ] Application de classement (surveillance du dossier, PDF, rangement, notifications, fenêtre de validation)
+- [x] Outil de test OCR (v2 : doublons, diagnostic, export anonymisé) — résultats v2 attendus
+- [x] **Application** : surveillance du dossier, PDF, rangement, doublons, fenêtre de validation,
+      icône et notifications, lancement au démarrage
+- [ ] Réglage de la lecture avec les résultats du test v2 (puis classement automatique)
 - [ ] Sauvegarde chiffrée sur disque USB
+
+## Installation de l'application
+
+1. Python installé (voir « Outil de test » ci-dessous).
+2. Dossier du dépôt dézippé dans `C:\GestionPatients\Application` (**hors OneDrive**).
+3. Double-clic sur **`installer.bat`**. Il :
+   - prépare Python et les composants ;
+   - crée `C:\GestionPatients\` (Entree, Documents, Historique) ;
+   - lance l'application à chaque ouverture de session ;
+   - crée le raccourci **« Documents a verifier »** sur le Bureau.
+4. Dans Syncthing sur le PC, faire recevoir les photos WhatsApp dans `C:\GestionPatients\Entree`.
+
+Seuls les fichiers reçus **à partir du jour de l'installation** sont traités (réglage
+`traiter_depuis` dans `C:\GestionPatients\config.json`).
+
+### Utilisation au quotidien
+
+- L'application tourne en arrière-plan : icône bleue près de l'horloge.
+- Quand un document arrive, une notification s'affiche (« Document à vérifier »), **sans aucun nom**.
+- Clic sur l'icône (ou sur le raccourci du Bureau) : la fenêtre montre la photo et le nom proposé.
+  **Entrée** pour valider, ou corriger les champs avant. **Échap** pour plus tard.
+- Boutons : « Ni ordonnance ni mutuelle : supprimer », et « C'est un doublon » quand l'application
+  pense avoir déjà reçu le document.
+
+Tant que la lecture n'est pas assez fiable, **tout passe par cette fenêtre** (réglage
+`validation_systematique`). Rien n'est rangé sous un nom que personne n'a vu.
+
+### Ce que fait l'application de chaque fichier reçu
+
+| Fichier | Traitement |
+|---|---|
+| Photo privée (pas un document) | supprimée d'Entree, **rien n'est conservé** |
+| Même fichier déjà reçu | supprimé d'Entree |
+| Même image recompressée | doublon : supprimé d'Entree |
+| Ordonnance ou mutuelle | original archivé dans `Documents\Originaux`, PDF dans `A_VERIFIER`, fenêtre de validation |
+| Après validation | PDF rangé dans `Ordonnances` ou `Mutuelles`, **jamais d'écrasement** (`_2`, `_3`…) |
+
+Le journal (`Historique\journal.db`) ne contient aucun texte de document. Le journal technique
+(`Historique\application.log`) ne contient aucun nom de patient.
 
 ## Architecture
 
@@ -57,7 +98,14 @@ puis fonctionne hors ligne.
 | `gestion_patients/analyse.py` | enchaînement et décision : classé / à vérifier / ignoré |
 | `gestion_patients/doublons.py` | doublons : fichier identique, image recompressée, autre photo du même document |
 | `gestion_patients/anonymisation.py` | « squelette » anonyme d'un document (mise en page sans noms ni chiffres) |
+| `gestion_patients/config.py` | emplacements et réglages (`config.json`) |
+| `gestion_patients/journal.py` | journal SQLite : fichiers vus, documents en attente, patients connus |
+| `gestion_patients/pdf.py` | conversion en PDF, déplacement sans écrasement |
+| `gestion_patients/traitement.py` | traitement d'un fichier reçu, validation, rejet |
+| `gestion_patients/fenetre.py` | fenêtre de validation (Tkinter) |
+| `gestion_patients/application.py` | arrière-plan : surveillance, icône, notifications, instance unique |
 | `outil_test.py` | outil de test : rapport HTML local, lecture seule |
+| `installer.bat` | installation et lancement au démarrage |
 
 ## Outil de test (étape actuelle)
 

@@ -1,0 +1,260 @@
+"""Traitement d'un fichier reçu, et actions de la fenêtre de validation.
+
+Pour chaque photo ou PDF arrivé dans « Entree » :
+
+  déjà vu (même fichier) ............ supprimé de Entree
+  pas un document (photo privée) .... supprimé de Entree, rien n'est conservé
+  même image recompressée ........... doublon, supprimé de Entree
+  ordonnance / mutuelle ............. original archivé, PDF créé, puis
+      - validation systématique (réglage par défaut) ou doute → A_VERIFIER + fenêtre
+      - sinon ............................................... rangé directement
+
+Règle d'or : un fichier n'est jamais écrasé, et rien n'est supprimé de « Entree »
+tant que son original n'est pas archivé.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import threading
+import time
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+
+from . import classification as cl
+from .analyse import CLASSE, ERREUR, IGNORE, analyser, empreinte
+from .config import Emplacements, Reglages
+from .doublons import SEUIL_CONTENU, SEUIL_VISUEL, SEUIL_VISUEL_TEXTE, distance
+from .journal import Journal, signature, similarite_signatures
+from .nommage import chemin_libre, nom_mutuelle, nom_ordonnance
+from .pdf import deplacer_sans_ecraser, vers_pdf
+from .texte import normaliser
+from .whatsapp import date_reception, est_candidat
+
+log = logging.getLogger("gestion_patients")
+
+DELAI_STABILITE = 5      # secondes sans modification avant de lire un fichier
+ESSAIS_MAX = 3           # lectures ratées avant de passer le fichier en vérification
+
+
+@dataclass
+class Bilan:
+    nouveaux_en_attente: int = 0
+    classes: int = 0
+    ignores: int = 0
+    doublons: int = 0
+    erreurs: int = 0
+
+
+class Traitement:
+    def __init__(self, emp: Emplacements, reglages: Reglages, journal: Journal, moteur=None):
+        self.emp, self.reglages, self.journal = emp, reglages, journal
+        self._moteur = moteur
+        self.verrou = threading.RLock()   # le journal est partagé avec la fenêtre
+        self._echecs: dict[Path, int] = {}
+
+    @property
+    def moteur(self):
+        if self._moteur is None:          # chargement du moteur OCR : quelques secondes
+            from .ocr import MoteurOCR
+            self._moteur = MoteurOCR()
+        return self._moteur
+
+    # ---------------------------------------------------------------- arrivée
+
+    def fichiers_a_traiter(self) -> list[Path]:
+        depuis = date.fromisoformat(self.reglages.traiter_depuis)
+        maintenant = time.time()
+        res = []
+        for p in self.emp.entree.rglob("*"):
+            try:
+                if (est_candidat(p) and maintenant - p.stat().st_mtime >= DELAI_STABILITE
+                        and date_reception(p) >= depuis):
+                    res.append(p)
+            except OSError:      # fichier disparu entre-temps (Syncthing)
+                continue
+        return sorted(res, key=lambda p: (date_reception(p), p.name))
+
+    def passe(self) -> Bilan:
+        bilan = Bilan()
+        for chemin in self.fichiers_a_traiter():
+            statut = self.traiter(chemin)
+            if statut == "attente":
+                bilan.nouveaux_en_attente += 1
+            elif statut == "classe":
+                bilan.classes += 1
+            elif statut == "ignore":
+                bilan.ignores += 1
+            elif statut == "doublon":
+                bilan.doublons += 1
+            elif statut == "erreur":
+                bilan.erreurs += 1
+        return bilan
+
+    def _nettoyer(self, chemin: Path) -> None:
+        if self.reglages.supprimer_apres_traitement:
+            try:
+                chemin.unlink()
+            except OSError as e:
+                log.warning("Suppression impossible de %s : %s", chemin.name, e)
+
+    def traiter(self, chemin: Path) -> str:
+        """Traite un fichier d'Entree. Renvoie le statut (voir le tableau en tête du module)."""
+        try:
+            emp_fichier = empreinte(chemin)
+        except OSError:
+            return "reessayer"
+        with self.verrou:
+            if self.journal.connu(emp_fichier):
+                self._nettoyer(chemin)
+                return "deja_vu"
+            patients = self.journal.patients()
+
+        r = analyser(chemin, self.moteur, patients)      # long : hors du verrou
+
+        with self.verrou:
+            if r.statut == ERREUR:
+                n = self._echecs[chemin] = self._echecs.get(chemin, 0) + 1
+                log.warning("Lecture impossible (%d/%d) : %s", n, ESSAIS_MAX, r.raisons)
+                if n < ESSAIS_MAX:
+                    return "reessayer"
+                return self._mettre_en_attente(chemin, r, emp_fichier, None, ["lecture impossible"])
+            self._echecs.pop(chemin, None)
+
+            if r.statut == IGNORE:
+                self.journal.enregistrer(emp_fichier, "ignore", nom_recu=chemin.name)
+                self._nettoyer(chemin)
+                return "ignore"
+
+            sig = signature(r.lignes)
+            origine, type_doublon = self._chercher_doublon(r, sig)
+            if type_doublon == "visuel":
+                self.journal.enregistrer(emp_fichier, "doublon", dhash=r.dhash, nom_recu=chemin.name,
+                                         type_=r.type, doublon_de=origine["empreinte"])
+                self._nettoyer(chemin)
+                log.info("Doublon (même image) ignoré : %s", chemin.name)
+                return "doublon"
+
+            raisons = list(r.raisons)
+            if type_doublon == "contenu":
+                raisons.insert(0, "doublon probable d'un document déjà reçu")
+            if (r.statut == CLASSE and not type_doublon
+                    and not self.reglages.validation_systematique):
+                return self._classer_directement(chemin, r, emp_fichier, sig)
+            return self._mettre_en_attente(chemin, r, emp_fichier, sig, raisons,
+                                           origine["fichier"] if origine else None)
+
+    def _chercher_doublon(self, r, sig: list[str]):
+        """Doublon visuel (même image recompressée) ou de contenu (autre photo, même document)."""
+        import json
+
+        base_propose = re.sub(r"(_\d+)?\.pdf$", "", r.nom_propose or "")
+        for doc in self.journal.documents():
+            sig_doc = json.loads(doc["signature"]) if doc["signature"] else []
+            sim = similarite_signatures(sig, sig_doc)
+            if (doc["dhash"] and r.dhash is not None
+                    and distance(int(doc["dhash"], 16), r.dhash) <= SEUIL_VISUEL
+                    and sim >= SEUIL_VISUEL_TEXTE):
+                return doc, "visuel"
+            base_doc = re.sub(r"(_\d+)?\.pdf$", "", doc["nom_propose"] or "")
+            if base_propose and base_propose == base_doc and sim >= SEUIL_CONTENU:
+                return doc, "contenu"
+        return None, None
+
+    def _archiver_original(self, chemin: Path) -> Path:
+        dossier = self.emp.originaux / datetime.now().strftime("%Y-%m")
+        dossier.mkdir(parents=True, exist_ok=True)
+        cible = chemin_libre(dossier, chemin.name)
+        shutil.copy2(chemin, cible)
+        return cible
+
+    def _mettre_en_attente(self, chemin: Path, r, emp_fichier: str, sig, raisons: list[str],
+                           doublon_de: str | None = None) -> str:
+        original = self._archiver_original(chemin)
+        horodatage = datetime.now().strftime("%Y%m%d-%H%M%S")
+        pdf = chemin_libre(self.emp.a_verifier, f"a_verifier_{horodatage}.pdf")
+        try:
+            vers_pdf(chemin, pdf)
+        except Exception as e:  # PDF impossible : on présente l'original tel quel
+            log.warning("Conversion PDF impossible (%s) : %s", chemin.name, e)
+            pdf = chemin_libre(self.emp.a_verifier, f"a_verifier_{horodatage}{chemin.suffix.lower()}")
+            shutil.copy2(chemin, pdf)
+        self.journal.mettre_en_attente(
+            empreinte=emp_fichier, pdf=str(pdf), original=str(original),
+            type=r.type if r.type != cl.AUTRE else None,
+            nom=r.nom, prenom=r.prenom, civilite=r.civilite,
+            date=r.date.isoformat() if r.date else None, annee=r.annee,
+            raisons=raisons, doublon_de=doublon_de)
+        self.journal.enregistrer(emp_fichier, "attente", dhash=r.dhash, signature_mots=sig,
+                                 nom_recu=chemin.name, type_=r.type, fichier=str(pdf),
+                                 nom_propose=r.nom_propose)
+        self._nettoyer(chemin)
+        log.info("En attente de validation : %s", chemin.name)
+        return "attente"
+
+    def _classer_directement(self, chemin: Path, r, emp_fichier: str, sig) -> str:
+        self._archiver_original(chemin)
+        dossier = self.emp.ordonnances if r.type == cl.ORDONNANCE else self.emp.mutuelles
+        temp = chemin_libre(self.emp.a_verifier, f"en_cours_{datetime.now():%Y%m%d-%H%M%S}.pdf")
+        vers_pdf(chemin, temp)
+        final = deplacer_sans_ecraser(temp, dossier, r.nom_propose)
+        self.journal.enregistrer(emp_fichier, "classe", dhash=r.dhash, signature_mots=sig,
+                                 nom_recu=chemin.name, type_=r.type, fichier=str(final),
+                                 nom_propose=final.name)
+        if r.type == cl.ORDONNANCE and r.prenom:
+            self.journal.ajouter_patient(normaliser(f"{r.nom} {r.prenom}"))
+        self._nettoyer(chemin)
+        log.info("Classé automatiquement : %s", chemin.name)
+        return "classe"
+
+    # ---------------------------------------------------------------- validation
+
+    @staticmethod
+    def nom_fichier(type_: str, nom: str, prenom: str | None, civilite: str | None,
+                    date_: date | None, annee: int | None) -> str:
+        if not nom or not nom.strip():
+            raise ValueError("Le nom est obligatoire.")
+        if not (prenom and prenom.strip()) and not civilite:
+            raise ValueError("Indiquez le prénom, ou à défaut Madame / Monsieur.")
+        if type_ == cl.ORDONNANCE:
+            if not date_:
+                raise ValueError("La date de l'ordonnance est obligatoire.")
+            return nom_ordonnance(nom, prenom or None, civilite, date_)
+        if type_ == cl.MUTUELLE:
+            if not annee:
+                raise ValueError("L'année de validité est obligatoire.")
+            return nom_mutuelle(nom, prenom or None, civilite, annee)
+        raise ValueError("Choisissez Ordonnance ou Mutuelle.")
+
+    def valider(self, id_: int, type_: str, nom: str, prenom: str | None, civilite: str | None,
+                date_: date | None = None, annee: int | None = None) -> Path:
+        with self.verrou:
+            doc = next(d for d in self.journal.en_attente() if d["id"] == id_)
+            nom_final = self.nom_fichier(type_, nom, prenom, civilite, date_, annee)
+            dossier = self.emp.ordonnances if type_ == cl.ORDONNANCE else self.emp.mutuelles
+            source = Path(doc["pdf"])
+            if source.suffix.lower() != ".pdf":
+                nom_final = nom_final[:-4] + source.suffix.lower()
+            final = deplacer_sans_ecraser(source, dossier, nom_final)
+            self.journal.mettre_a_jour(doc["empreinte"], statut="classe", type=type_,
+                                       fichier=str(final), nom_propose=final.name)
+            self.journal.retirer_attente(id_)
+            if type_ == cl.ORDONNANCE and prenom:
+                self.journal.ajouter_patient(normaliser(f"{nom} {prenom}"))
+            log.info("Validé et classé (attente n°%d)", id_)
+            return final
+
+    def rejeter(self, id_: int, statut: str = "rejete") -> None:
+        """« Pas un document » (statut rejete) ou « Doublon » (statut doublon) :
+        le PDF provisoire et la copie de l'original sont supprimés."""
+        with self.verrou:
+            doc = next(d for d in self.journal.en_attente() if d["id"] == id_)
+            for f in (doc["pdf"], doc["original"]):
+                if f:
+                    Path(f).unlink(missing_ok=True)
+            self.journal.mettre_a_jour(doc["empreinte"], statut=statut, fichier=None)
+            self.journal.retirer_attente(id_)
+            log.info("Attente n°%d retirée (%s)", id_, statut)
