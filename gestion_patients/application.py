@@ -19,8 +19,9 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 
-from .config import RACINE_DEFAUT, charger, prochaine_echeance
+from .config import RACINE_DEFAUT, charger
 from .journal import Journal
+from .planning import PAS_SECONDES, Planificateur
 from .traitement import Traitement
 
 PORT_INSTANCE = 47613        # port local (127.0.0.1) pour détecter une instance déjà lancée
@@ -74,12 +75,13 @@ class Application:
             except OSError:
                 return
 
-    def verifier(self) -> None:
+    def verifier(self, motif: str) -> None:
         """Une vérification du dossier Entree, puis libération du moteur de lecture."""
         try:
             bilan = self.traitement.passe()
-            log.info("Vérification terminée : %s", bilan)
-            if bilan.nouveaux_en_attente or bilan.erreurs:
+            log.info("Vérification (%s) : %s", motif, bilan)
+            # Rappel à chaque vérification tant que des documents attendent.
+            if self.journal.nombre_en_attente():
                 self.evenements.put("nouveaux")
             if bilan.classes:
                 self.evenements.put("classes")
@@ -89,26 +91,21 @@ class Application:
             self.traitement.liberer_moteur()
 
     def surveiller(self) -> None:
-        """Une vérification à l'ouverture de session, puis une par jour à l'heure choisie.
-
-        On consulte l'horloge chaque minute (et non une longue attente) : si le PC était
-        en veille à l'heure prévue, la vérification se fait dès le réveil.
-        """
-        log.info("Dossier surveillé : %s · vérification quotidienne à %s · fichiers reçus depuis le %s",
-                 self.emp.entree, self.reglages.heure_verification, self.reglages.traiter_depuis)
-        if self.reglages.verifier_au_demarrage:
-            self.verifier()
-        echeance = prochaine_echeance(self.reglages.heure_verification, datetime.now())
+        r = self.reglages
+        log.info("Dossier surveillé : %s · à l'ouverture : %s (après %d min) · chaque jour : %s · "
+                 "fichiers reçus depuis le %s", self.emp.entree, "oui" if r.verifier_a_l_ouverture else "non",
+                 r.delai_apres_ouverture_minutes, r.heure_verification or "non", r.traiter_depuis)
+        plan = Planificateur(datetime.now(), delai_ouverture_min=r.delai_apres_ouverture_minutes,
+                             heure_quotidienne=r.heure_verification, au_demarrage=r.verifier_a_l_ouverture)
         while not self.arret.is_set():
-            demande = self.reveil.wait(60)
+            demande = self.reveil.wait(PAS_SECONDES)
             if self.arret.is_set():
                 break
             if demande:                               # « Vérifier maintenant »
                 self.reveil.clear()
-                self.verifier()
-            elif datetime.now() >= echeance:
-                self.verifier()
-                echeance = prochaine_echeance(self.reglages.heure_verification, datetime.now())
+                self.verifier("à la demande")
+            elif plan.doit_verifier(datetime.now()):
+                self.verifier(plan.motif)
 
     # -------------------------------------------------------------- icône
 

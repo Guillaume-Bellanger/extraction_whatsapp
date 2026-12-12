@@ -10,7 +10,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 
 RACINE_DEFAUT = Path(r"C:\GestionPatients") if os.name == "nt" else Path.home() / "GestionPatients"
@@ -27,11 +27,14 @@ class Reglages:
     # Ne traiter que les fichiers reçus à partir de cette date (AAAA-MM-JJ).
     # Fixée au premier lancement : l'historique WhatsApp n'est pas repris.
     traiter_depuis: str = ""
-    # Une vérification par jour à cette heure (HH:MM), en fin de tournée, quand le
-    # téléphone est rentré sur le Wi-Fi et que Syncthing a tout synchronisé.
+    # Vérifier à l'ouverture du PC : après un démarrage ET après une sortie de veille.
+    verifier_a_l_ouverture: bool = True
+    # Délai avant cette vérification, le temps que le Wi-Fi revienne et que Syncthing
+    # recopie les photos reçues sur le téléphone pendant que le PC était éteint.
+    delai_apres_ouverture_minutes: int = 3
+    # Vérification supplémentaire chaque jour à cette heure (HH:MM) si le PC est allumé.
+    # Laisser vide ("") pour ne vérifier qu'à l'ouverture.
     heure_verification: str = "19:00"
-    # Vérifier aussi à l'ouverture de session (si le PC était éteint à l'heure prévue).
-    verifier_au_demarrage: bool = True
     # Sauvegarde (étape suivante du projet)
     dossier_sauvegarde: str = ""
 
@@ -78,7 +81,8 @@ def charger(racine: Path = RACINE_DEFAUT) -> tuple[Emplacements, Reglages]:
         for k, v in donnees.items():
             if hasattr(reglages, k):
                 setattr(reglages, k, v)
-    if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(reglages.heure_verification)):
+    if reglages.heure_verification and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d",
+                                                        str(reglages.heure_verification)):
         reglages.heure_verification = "19:00"     # valeur illisible : on revient au défaut
     if not reglages.traiter_depuis:
         reglages.traiter_depuis = date.today().isoformat()
@@ -86,9 +90,3 @@ def charger(racine: Path = RACINE_DEFAUT) -> tuple[Emplacements, Reglages]:
                                     encoding="utf-8")
     return emp, reglages
 
-
-def prochaine_echeance(heure: str, maintenant: datetime) -> datetime:
-    """Prochaine vérification à l'heure « HH:MM » (aujourd'hui si elle n'est pas passée, sinon demain)."""
-    h, m = (int(x) for x in heure.split(":"))
-    echeance = maintenant.replace(hour=h, minute=m, second=0, microsecond=0)
-    return echeance if echeance > maintenant else echeance + timedelta(days=1)

@@ -177,8 +177,68 @@ def test_validation_refusee_si_incomplete(env):
 def test_prochaine_echeance():
     from datetime import datetime
 
-    from gestion_patients.config import prochaine_echeance
+    from gestion_patients.planning import prochaine_echeance
 
     assert prochaine_echeance("19:00", datetime(2026, 12, 12, 8, 30)) == datetime(2026, 12, 12, 19, 0)
     assert prochaine_echeance("19:00", datetime(2026, 12, 12, 19, 0)) == datetime(2026, 12, 13, 19, 0)
     assert prochaine_echeance("07:45", datetime(2026, 12, 31, 22, 0)) == datetime(2027, 1, 1, 7, 45)
+
+
+def test_pdf_supprime_a_la_main_ne_bloque_pas(env):
+    emp, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    Path(doc["pdf"]).unlink()
+    assert t.documents_en_attente() == [] and journal.en_attente() == []
+
+
+# ---------------------------------------------------------------- planning
+
+from datetime import datetime, timedelta
+
+from gestion_patients.planning import PAS_SECONDES, Planificateur
+
+
+def simuler(plan, debut, fin, pas=PAS_SECONDES, sommeil=None):
+    """Fait « tourner » le planificateur ; sommeil = (début, fin) pendant lequel le PC dort."""
+    t, verifs = debut, []
+    while t <= fin:
+        if sommeil and sommeil[0] <= t < sommeil[1]:
+            t = sommeil[1]
+            continue
+        if plan.doit_verifier(t):
+            verifs.append((t.strftime("%d %H:%M"), plan.motif))
+        t += timedelta(seconds=pas)
+    return verifs
+
+
+def test_verification_apres_demarrage():
+    debut = datetime(2026, 12, 12, 8, 0)
+    plan = Planificateur(debut, delai_ouverture_min=3, heure_quotidienne="")
+    assert simuler(plan, debut, debut + timedelta(hours=5)) == [("12 08:03", "ouverture")]
+
+
+def test_verification_apres_veille_et_quotidienne():
+    debut = datetime(2026, 12, 12, 8, 0)
+    plan = Planificateur(debut, delai_ouverture_min=3, heure_quotidienne="19:00")
+    # le PC dort de 12:00 à 14:00, puis reste allumé jusqu'au lendemain 09:00
+    v = simuler(plan, debut, datetime(2026, 12, 13, 9, 0),
+                sommeil=(datetime(2026, 12, 12, 12, 0), datetime(2026, 12, 12, 14, 0)))
+    assert v == [("12 08:03", "ouverture"), ("12 14:03", "reprise"), ("12 19:00", "quotidienne")]
+
+
+def test_veille_pendant_l_heure_quotidienne_une_seule_verification():
+    debut = datetime(2026, 12, 12, 8, 0)
+    plan = Planificateur(debut, delai_ouverture_min=3, heure_quotidienne="19:00")
+    # en veille de 18:00 à 22:00 : 19:00 est « rattrapé » par la vérification de reprise
+    v = simuler(plan, debut, datetime(2026, 12, 12, 23, 0),
+                sommeil=(datetime(2026, 12, 12, 18, 0), datetime(2026, 12, 12, 22, 0)))
+    assert v == [("12 08:03", "ouverture"), ("12 22:03", "reprise")]
+
+
+def test_ouverture_juste_avant_l_heure_quotidienne_pas_de_doublon():
+    debut = datetime(2026, 12, 12, 18, 50)
+    plan = Planificateur(debut, delai_ouverture_min=3, heure_quotidienne="19:00")
+    v = simuler(plan, debut, datetime(2026, 12, 12, 23, 0))
+    assert v == [("12 18:53", "ouverture")]

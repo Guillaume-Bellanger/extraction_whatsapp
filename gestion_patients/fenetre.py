@@ -174,8 +174,7 @@ class FenetreValidation(tk.Toplevel):
     # ------------------------------------------------------------ données
 
     def recharger(self) -> None:
-        with self.traitement.verrou:
-            self.docs = self.traitement.journal.en_attente()
+        self.docs = self.traitement.documents_en_attente()
         if not self.docs:
             messagebox.showinfo("Documents à vérifier", "Tous les documents sont classés.", parent=self)
             self.fermer()

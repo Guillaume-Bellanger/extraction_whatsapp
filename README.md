@@ -47,9 +47,15 @@ Seuls les fichiers reçus **à partir du jour de l'installation** sont traités 
 ### Utilisation au quotidien
 
 - L'application tourne en arrière-plan : icône bleue près de l'horloge.
-- Elle regarde les nouveaux fichiers **une fois par jour à 19:00** (réglage `heure_verification`),
-  et à l'ouverture de session. Menu de l'icône : « Vérifier les nouveaux fichiers maintenant ».
-- S'il y a des documents, une notification s'affiche (« Document à vérifier »), **sans aucun nom**.
+- Elle regarde les nouveaux fichiers :
+  - **à l'ouverture du PC**, après un démarrage comme après une sortie de veille ou de veille
+    prolongée, avec **3 minutes de délai** le temps que Syncthing recopie les photos
+    (réglages `verifier_a_l_ouverture`, `delai_apres_ouverture_minutes`) ;
+  - **chaque jour à 19:00** si le PC est allumé (`heure_verification`, vide pour désactiver) ;
+  - à la demande : menu de l'icône « Vérifier les nouveaux fichiers maintenant ».
+- Après chaque vérification, s'il reste des documents à valider (nouveaux ou laissés « plus tard »),
+  une notification s'affiche (« Document à vérifier »), **sans aucun nom**.
+- Ne pas déplacer ni renommer à la main les fichiers de `A_VERIFIER` : passer par la fenêtre.
 - Clic sur l'icône (ou sur le raccourci du Bureau) : la fenêtre montre la photo et le nom proposé.
   **Entrée** pour valider, ou corriger les champs avant. **Échap** pour plus tard.
 - Boutons : « Ni ordonnance ni mutuelle : supprimer », et « C'est un doublon » quand l'application

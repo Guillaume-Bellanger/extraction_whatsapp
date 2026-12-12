@@ -216,6 +216,20 @@ class Traitement:
 
     # ---------------------------------------------------------------- validation
 
+    def documents_en_attente(self) -> list[dict]:
+        """Documents à valider. Si un PDF a été déplacé ou supprimé à la main dans
+        A_VERIFIER, l'entrée correspondante est retirée (au lieu de bloquer la fenêtre)."""
+        with self.verrou:
+            docs = []
+            for d in self.journal.en_attente():
+                if Path(d["pdf"]).exists():
+                    docs.append(d)
+                else:
+                    log.warning("Attente n°%d : fichier introuvable dans A_VERIFIER, retirée", d["id"])
+                    self.journal.mettre_a_jour(d["empreinte"], statut="disparu", fichier=None)
+                    self.journal.retirer_attente(d["id"])
+            return docs
+
     @staticmethod
     def nom_fichier(type_: str, nom: str, prenom: str | None, civilite: str | None,
                     date_: date | None, annee: int | None) -> str:
