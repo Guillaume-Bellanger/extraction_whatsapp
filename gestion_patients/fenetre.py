@@ -278,3 +278,40 @@ class FenetreValidation(tk.Toplevel):
         self.destroy()
         if self.a_la_fermeture:
             self.a_la_fermeture()
+
+
+class FenetreBilan(tk.Toplevel):
+    """Bilan anonyme des corrections, à copier et envoyer pour améliorer la lecture."""
+
+    def __init__(self, maitre: tk.Misc, journal):
+        from .suivi import bilan_texte, structures_texte
+
+        super().__init__(maitre)
+        self.title("Bilan de lecture (anonyme)")
+        corrections = journal.corrections()
+        self.bilan = bilan_texte(corrections)
+        self.structures = structures_texte(corrections)
+
+        texte = tk.Text(self, width=96, height=32, wrap="word", font=("Consolas", 10))
+        texte.insert("1.0", self.bilan)
+        texte.configure(state="disabled")
+        texte.pack(fill="both", expand=True, padx=10, pady=(10, 4))
+        ttk.Label(self, text="Ce bilan ne contient ni nom de patient ni date de soin : "
+                             "il peut être envoyé par e-mail ou message.").pack(anchor="w", padx=10)
+        boutons = ttk.Frame(self)
+        boutons.pack(fill="x", padx=10, pady=10)
+        self.v_info = tk.StringVar()
+        ttk.Button(boutons, text="Copier le bilan",
+                   command=lambda: self.copier(self.bilan, "Bilan copié.")).pack(side="left")
+        ttk.Button(boutons, text="Copier la structure des documents mal lus",
+                   command=lambda: self.copier(self.structures, "Structure copiée.")).pack(side="left", padx=8)
+        ttk.Button(boutons, text="Fermer", command=self.destroy).pack(side="right")
+        ttk.Label(boutons, textvariable=self.v_info).pack(side="left", padx=8)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.lift()
+        self.focus_force()
+
+    def copier(self, contenu: str, message: str) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(contenu)
+        self.v_info.set(message + " Collez-le (Ctrl+V) dans un e-mail.")

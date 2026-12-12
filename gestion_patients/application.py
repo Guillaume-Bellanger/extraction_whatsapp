@@ -3,7 +3,9 @@
 Lancement : pythonw -m gestion_patients   (sans fenêtre de console)
 
 Une seule instance tourne à la fois : relancer le raccourci ouvre simplement la
-fenêtre de validation de l'instance déjà active.
+fenêtre de validation de l'instance déjà active. La commande « quitter » envoyée
+sur le même port local arrête proprement l'application (utilisée par installer.bat
+et mettre_a_jour.bat).
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import os
 import queue
 import socket
 import sys
@@ -19,6 +22,7 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 
+from . import __version__
 from .config import RACINE_DEFAUT, charger
 from .journal import Journal
 from .planning import PAS_SECONDES, Planificateur
@@ -70,15 +74,16 @@ class Application:
             try:
                 conn, _ = serveur.accept()
                 with conn:
-                    if conn.recv(16) == b"ouvrir":
-                        self.evenements.put("ouvrir")
+                    commande = conn.recv(16)
+                    if commande in (b"ouvrir", b"quitter"):
+                        self.evenements.put(commande.decode())
             except OSError:
                 return
 
     def verifier(self, motif: str) -> None:
         """Une vérification du dossier Entree, puis libération du moteur de lecture."""
         try:
-            bilan = self.traitement.passe()
+            bilan = self.traitement.passe(self.arret)
             log.info("Vérification (%s) : %s", motif, bilan)
             # Rappel à chaque vérification tant que des documents attendent.
             if self.journal.nombre_en_attente():
@@ -92,6 +97,7 @@ class Application:
 
     def surveiller(self) -> None:
         r = self.reglages
+        log.info("Démarrage, version %s", __version__)
         log.info("Dossier surveillé : %s · à l'ouverture : %s (après %d min) · chaque jour : %s · "
                  "fichiers reçus depuis le %s", self.emp.entree, "oui" if r.verifier_a_l_ouverture else "non",
                  r.delai_apres_ouverture_minutes, r.heure_verification or "non", r.traiter_depuis)
@@ -130,6 +136,7 @@ class Application:
                              action("ouvrir"), default=True),
             pystray.MenuItem("Ouvrir le dossier des documents", action("dossier")),
             pystray.MenuItem("Vérifier les nouveaux fichiers maintenant", action("maintenant")),
+            pystray.MenuItem("Bilan de lecture (anonyme)", action("bilan")),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quitter", action("quitter")),
         )
@@ -168,6 +175,9 @@ class Application:
                 elif ev == "dossier":
                     from .fenetre import ouvrir_fichier
                     ouvrir_fichier(self.emp.racine / "Documents")
+                elif ev == "bilan":
+                    from .fenetre import FenetreBilan
+                    FenetreBilan(self.racine_tk, self.journal)
                 elif ev == "maintenant":
                     self.reveil.set()
                 elif ev == "quitter":
@@ -205,12 +215,15 @@ class Application:
 
     def lancer(self, serveur: socket.socket) -> None:
         threading.Thread(target=self.ecouter_instance, args=(serveur,), daemon=True).start()
-        threading.Thread(target=self.surveiller, daemon=True).start()
+        surveillance = threading.Thread(target=self.surveiller, daemon=True)
+        surveillance.start()
         self.creer_icone()
         if self.journal.nombre_en_attente():
             self.evenements.put("nouveaux")
         self.racine_tk.after(300, self.traiter_evenements)
         self.racine_tk.mainloop()
+        # Laisse finir le fichier en cours de lecture avant de fermer le journal.
+        surveillance.join(timeout=120)
         self.journal.fermer()
 
 
@@ -218,7 +231,19 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Classement des ordonnances et mutuelles reçues par WhatsApp.")
     ap.add_argument("--racine", type=Path, default=RACINE_DEFAUT, help=f"dossier racine (défaut : {RACINE_DEFAUT})")
     ap.add_argument("--une-passe", action="store_true", help="traite Entree une fois, sans interface, puis s'arrête")
+    ap.add_argument("--bilan", action="store_true", help="affiche le bilan anonyme des corrections")
+    ap.add_argument("--structures", action="store_true",
+                    help="affiche la structure anonyme des documents mal lus")
     a = ap.parse_args()
+
+    if a.bilan or a.structures:
+        from .suivi import bilan_texte, structures_texte
+        emp, _ = charger(a.racine)
+        journal = Journal(emp.base)
+        corrections = journal.corrections()
+        journal.fermer()
+        print(bilan_texte(corrections) if a.bilan else structures_texte(corrections))
+        return 0
 
     if a.une_passe:
         emp, reglages = charger(a.racine)
@@ -241,7 +266,10 @@ def main() -> int:
         Application(a.racine).lancer(serveur)
     finally:
         serveur.close()
-    return 0
+    # Journal fermé : on sort sans attendre un éventuel fil de l'icône resté bloqué,
+    # pour que la mise à jour puisse remplacer les fichiers.
+    logging.shutdown()
+    os._exit(0)
 
 
 if __name__ == "__main__":

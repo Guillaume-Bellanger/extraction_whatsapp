@@ -15,6 +15,7 @@ tant que son original n'est pas archivé.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import shutil
@@ -24,13 +25,16 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from . import __version__
 from . import classification as cl
 from .analyse import CLASSE, ERREUR, IGNORE, analyser, empreinte
+from .anonymisation import squelette
 from .config import Emplacements, Reglages
 from .doublons import SEUIL_CONTENU, SEUIL_VISUEL, SEUIL_VISUEL_TEXTE, distance
 from .journal import Journal, signature, similarite_signatures
 from .nommage import chemin_libre, nom_mutuelle, nom_ordonnance
 from .pdf import deplacer_sans_ecraser, vers_pdf
+from .suivi import comparer, motif_anonyme
 from .texte import normaliser
 from .whatsapp import date_reception, est_candidat
 
@@ -82,9 +86,13 @@ class Traitement:
                 continue
         return sorted(res, key=lambda p: (date_reception(p), p.name))
 
-    def passe(self) -> Bilan:
+    def passe(self, arret: threading.Event | None = None) -> Bilan:
+        """Traite les fichiers en attente dans Entree ; s'interrompt entre deux
+        fichiers si `arret` est levé (fermeture de l'application, mise à jour)."""
         bilan = Bilan()
         for chemin in self.fichiers_a_traiter():
+            if arret is not None and arret.is_set():
+                break
             statut = self.traiter(chemin)
             if statut == "attente":
                 bilan.nouveaux_en_attente += 1
@@ -149,12 +157,11 @@ class Traitement:
                     and not self.reglages.validation_systematique):
                 return self._classer_directement(chemin, r, emp_fichier, sig)
             return self._mettre_en_attente(chemin, r, emp_fichier, sig, raisons,
-                                           origine["fichier"] if origine else None)
+                                           origine["fichier"] if origine else None,
+                                           auto_possible=r.statut == CLASSE and not type_doublon)
 
     def _chercher_doublon(self, r, sig: list[str]):
         """Doublon visuel (même image recompressée) ou de contenu (autre photo, même document)."""
-        import json
-
         base_propose = re.sub(r"(_\d+)?\.pdf$", "", r.nom_propose or "")
         for doc in self.journal.documents():
             sig_doc = json.loads(doc["signature"]) if doc["signature"] else []
@@ -176,7 +183,7 @@ class Traitement:
         return cible
 
     def _mettre_en_attente(self, chemin: Path, r, emp_fichier: str, sig, raisons: list[str],
-                           doublon_de: str | None = None) -> str:
+                           doublon_de: str | None = None, auto_possible: bool = False) -> str:
         original = self._archiver_original(chemin)
         horodatage = datetime.now().strftime("%Y%m%d-%H%M%S")
         pdf = chemin_libre(self.emp.a_verifier, f"a_verifier_{horodatage}.pdf")
@@ -191,7 +198,8 @@ class Traitement:
             type=r.type if r.type != cl.AUTRE else None,
             nom=r.nom, prenom=r.prenom, civilite=r.civilite,
             date=r.date.isoformat() if r.date else None, annee=r.annee,
-            raisons=raisons, doublon_de=doublon_de)
+            raisons=raisons, doublon_de=doublon_de, auto_possible=int(auto_possible),
+            squelette=json.dumps(squelette(r.lignes), ensure_ascii=False), version=__version__)
         self.journal.enregistrer(emp_fichier, "attente", dhash=r.dhash, signature_mots=sig,
                                  nom_recu=chemin.name, type_=r.type, fichier=str(pdf),
                                  nom_propose=r.nom_propose)
@@ -259,6 +267,7 @@ class Traitement:
             final = deplacer_sans_ecraser(source, dossier, nom_final)
             self.journal.mettre_a_jour(doc["empreinte"], statut="classe", type=type_,
                                        fichier=str(final), nom_propose=final.name)
+            self._noter_correction(doc, type_, comparer(doc, type_, nom, prenom, civilite, date_, annee))
             self.journal.retirer_attente(id_)
             if type_ == cl.ORDONNANCE and prenom:
                 self.journal.ajouter_patient(normaliser(f"{nom} {prenom}"))
@@ -274,5 +283,21 @@ class Traitement:
                 if f:
                     Path(f).unlink(missing_ok=True)
             self.journal.mettre_a_jour(doc["empreinte"], statut=statut, fichier=None)
+            self._noter_correction(doc, statut, {"exact": False, "erreurs": []})
             self.journal.retirer_attente(id_)
             log.info("Attente n°%d retirée (%s)", id_, statut)
+
+    def _noter_correction(self, doc: dict, type_final: str, comparaison: dict) -> None:
+        """Suivi anonyme (voir suivi.py). Le squelette n'est gardé que si la lecture était fausse."""
+        try:
+            mal_lu = type_final != "doublon" and not comparaison["exact"]
+            self.journal.ajouter_correction(
+                version=doc.get("version") or __version__,
+                type_propose=doc.get("type"), type_final=type_final,
+                auto_possible=int(bool(doc.get("auto_possible"))),
+                exact=int(comparaison["exact"]), erreurs=comparaison["erreurs"],
+                motifs=[motif_anonyme(m) for m in doc.get("raisons") or []],
+                doublon_signale=int(bool(doc.get("doublon_de"))),
+                squelette=doc.get("squelette") if mal_lu else None)
+        except Exception:      # le suivi ne doit jamais bloquer le classement
+            log.exception("Suivi des corrections impossible")

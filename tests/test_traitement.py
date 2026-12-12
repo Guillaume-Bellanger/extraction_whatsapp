@@ -242,3 +242,108 @@ def test_ouverture_juste_avant_l_heure_quotidienne_pas_de_doublon():
     plan = Planificateur(debut, delai_ouverture_min=3, heure_quotidienne="19:00")
     v = simuler(plan, debut, datetime(2026, 12, 12, 23, 0))
     assert v == [("12 18:53", "ouverture")]
+
+
+# ------------------------------------------------------------------ suivi des corrections
+
+import sqlite3
+import threading
+
+from gestion_patients import __version__
+from gestion_patients.suivi import MIN_AUTOMATIQUES, MIN_DOCUMENTS, avis_bascule, bilan_texte, \
+    comparer, statistiques, structures_texte
+
+
+def contenu_brut(journal) -> str:
+    return " ".join(str(v) for r in journal.db.execute("SELECT * FROM corrections") for v in tuple(r))
+
+
+def test_correction_exacte_ne_garde_rien_de_lisible(env):
+    _, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    t.valider(doc["id"], "ordonnance", "Dubois", "pierre", None, date(2026, 11, 27))
+    (c,) = journal.corrections()
+    assert c["exact"] and c["auto_possible"] and c["erreurs"] == [] and c["squelette"] is None
+    assert c["version"] == __version__
+    assert "DUBOIS" not in contenu_brut(journal).upper()
+
+
+def test_correction_du_nom_notee_avec_squelette_anonyme(env):
+    _, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    t.valider(doc["id"], "ordonnance", "DUBOIS-LEROY", "Pierre", None, date(2026, 11, 26))
+    (c,) = journal.corrections()
+    assert not c["exact"] and c["erreurs"] == ["nom_faux", "date_fausse"]
+    brut = contenu_brut(journal).upper()
+    assert "DUBOIS" not in brut and "PIERRE" not in brut and "27/11" not in brut
+    assert "Monsieur Xxx XXX" in structures_texte(journal.corrections())
+
+
+def test_rejet_et_doublon_suivis(env):
+    _, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    recevoir("IMG-20261128-WA0004.jpg", ORDO, 7)        # autre photo du même document
+    t.passe()
+    premier, second = journal.en_attente()
+    t.rejeter(premier["id"])
+    t.rejeter(second["id"], "doublon")
+    rejet, doublon = journal.corrections()
+    assert rejet["type_final"] == "rejete" and rejet["auto_possible"] and rejet["squelette"]
+    assert doublon["type_final"] == "doublon" and doublon["doublon_signale"] and not doublon["auto_possible"]
+    s = statistiques(journal.corrections())
+    assert len(s["auto_fautifs"]) == 1                 # rangé seul alors que ce n'était pas un document
+    assert avis_bascule(s)[0] is False
+    texte = bilan_texte(journal.corrections())
+    assert "1 lue(s) comme ordonnance" in texte and "DUBOIS" not in texte.upper()
+
+
+def test_comparer_cas_particuliers():
+    p = {"type": "ordonnance", "nom": "PIERRE", "prenom": "Dubois", "civilite": "M", "date": "2026-11-27"}
+    assert comparer(p, "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27), None)["erreurs"] == ["inverse"]
+    p = {"type": "ordonnance", "nom": "MARTIN", "prenom": None, "civilite": "MME", "date": None}
+    assert comparer(p, "ordonnance", "Martin", None, "MME", date(2026, 1, 2), None)["erreurs"] == ["date_absente"]
+    p = {"type": "mutuelle", "nom": "MARTIN", "prenom": "Anne", "annee": 2026}
+    r = comparer(p, "ordonnance", "Martin", "Anne", None, date(2026, 1, 2), None)
+    assert r["erreurs"] == ["type", "date_absente"]
+    assert comparer(p, "mutuelle", "Martin", "Anne", None, None, 2027)["erreurs"] == ["annee_fausse"]
+
+
+def test_critere_de_bascule():
+    def c(auto, exact=True, type_final="ordonnance"):
+        return {"version": __version__, "le": "2026-12-01T10:00:00", "type_propose": "ordonnance",
+                "type_final": type_final, "auto_possible": auto, "exact": exact, "erreurs": [],
+                "motifs": [], "doublon_signale": False, "squelette": None}
+    lot = [c(True)] * MIN_AUTOMATIQUES + [c(False)] * (MIN_DOCUMENTS - MIN_AUTOMATIQUES)
+    assert avis_bascule(statistiques(lot))[0] is True
+    assert avis_bascule(statistiques(lot[:-1]))[0] is False                    # pas assez de recul
+    assert avis_bascule(statistiques(lot + [c(True, exact=False)]))[0] is False  # une erreur
+    ancienne = [dict(x, version="ancienne") for x in lot]
+    assert statistiques(ancienne)["total"] == 0                                  # compté par version
+
+
+def test_ancienne_base_migree(tmp_path):
+    base = tmp_path / "journal.db"
+    db = sqlite3.connect(base)
+    db.execute("CREATE TABLE attente (id INTEGER PRIMARY KEY AUTOINCREMENT, empreinte TEXT NOT NULL, "
+               "pdf TEXT NOT NULL, original TEXT, type TEXT, nom TEXT, prenom TEXT, civilite TEXT, "
+               "date TEXT, annee INTEGER, raisons TEXT, doublon_de TEXT, recu_le TEXT NOT NULL)")
+    db.execute("INSERT INTO attente (empreinte, pdf, recu_le) VALUES ('x', 'a.pdf', '2026-12-01')")
+    db.commit()
+    db.close()
+    j = Journal(base)
+    (doc,) = j.en_attente()
+    assert doc["auto_possible"] == 0 and doc["squelette"] is None
+    j.fermer()
+
+
+def test_passe_interrompue_entre_deux_fichiers(env):
+    _, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    recevoir("IMG-20261127-WA0002.jpg", ORDO_2, 9)
+    arret = threading.Event()
+    arret.set()
+    assert t.passe(arret).nouveaux_en_attente == 0

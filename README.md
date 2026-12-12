@@ -27,19 +27,37 @@ Doublons :
 - [x] Outil de test OCR (v2 : doublons, diagnostic, export anonymisé) — résultats v2 attendus
 - [x] **Application** : surveillance du dossier, PDF, rangement, doublons, fenêtre de validation,
       icône et notifications, lancement au démarrage
-- [ ] Réglage de la lecture avec les résultats du test v2 (puis classement automatique)
+- [x] Suivi anonyme des corrections, bilan et critère de passage en automatique
+- [x] Mise à jour en un double-clic (`mettre_a_jour.bat`)
+- [ ] Réglage de la lecture avec les bilans de corrections (puis classement automatique)
 - [ ] Sauvegarde chiffrée sur disque USB
 
 ## Installation de l'application
 
 1. Python installé (voir « Outil de test » ci-dessous).
-2. Dossier du dépôt dézippé dans `C:\GestionPatients\Application` (**hors OneDrive**).
-3. Double-clic sur **`installer.bat`**. Il :
+2. Dépôt téléchargé (**Code → Download ZIP**) et dézippé n'importe où, par exemple dans Téléchargements.
+3. Double-clic sur **`installer.bat`** dans le dossier dézippé. Il :
+   - arrête l'application si elle tourne déjà ;
+   - copie le programme dans `C:\GestionPatients\Application` (sans photo ni PDF) ;
    - prépare Python et les composants ;
    - crée `C:\GestionPatients\` (Entree, Documents, Historique) ;
    - lance l'application à chaque ouverture de session ;
    - crée le raccourci **« Documents a verifier »** sur le Bureau.
 4. Dans Syncthing sur le PC, faire recevoir les photos WhatsApp dans `C:\GestionPatients\Entree`.
+
+Le dossier dézippé peut ensuite être supprimé.
+
+### Mise à jour
+
+1. Télécharger la nouvelle version (**Code → Download ZIP** ; le dépôt est privé : être connecté
+   à GitHub, ou télécharger sur un autre PC et copier le ZIP par clé USB).
+2. Dézipper, puis double-clic sur **`mettre_a_jour.bat`**.
+
+L'application est fermée proprement (elle finit le fichier en cours), le programme est remplacé,
+les composants sont mis à jour, puis elle redémarre. **Rien n'est perdu** : documents, documents
+en attente, journal, suivi des corrections et réglages restent dans `C:\GestionPatients`.
+La première fois, si l'application installée est une version sans commande d'arrêt, elle est
+arrêtée de force au bout de 20 secondes.
 
 Seuls les fichiers reçus **à partir du jour de l'installation** sont traités (réglage
 `traiter_depuis` dans `C:\GestionPatients\config.json`).
@@ -63,6 +81,32 @@ Seuls les fichiers reçus **à partir du jour de l'installation** sont traités 
 
 Tant que la lecture n'est pas assez fiable, **tout passe par cette fenêtre** (réglage
 `validation_systematique`). Rien n'est rangé sous un nom que personne n'a vu.
+
+### Suivi des corrections et passage en automatique
+
+Chaque validation dans la fenêtre est comparée à ce que l'application avait proposé :
+type, nom, prénom (ou Madame/Monsieur), date ou année. Seul **le fait que c'était juste ou faux**
+est noté (table `corrections` du journal), jamais les valeurs. Pour un document mal lu, on garde
+aussi sa mise en page anonyme (noms → `Xxx`, chiffres → `9`).
+
+Menu de l'icône **« Bilan de lecture (anonyme) »** :
+- « Copier le bilan » : taux de noms exacts, erreurs les plus fréquentes, raisons de doute ;
+- « Copier la structure des documents mal lus » : pour corriger les règles de lecture.
+
+Les deux peuvent être envoyés par e-mail : ni nom de patient, ni date de soin.
+(En ligne de commande : `python -m gestion_patients --bilan` ou `--structures`.)
+
+Le bilan indique ce qui se serait passé en classement automatique, et dit **« OUI »** quand :
+au moins **50 documents** vérifiés et **20** qui auraient été rangés seuls, **sans aucune erreur**
+parmi ces derniers (mauvais nom, ou photo rangée alors que ce n'était pas un document).
+On passe alors `validation_systematique` à `false` dans `config.json` : les documents sûrs sont
+rangés seuls, les douteux continuent d'arriver dans la fenêtre.
+
+Les statistiques sont comptées **par version** des règles (`gestion_patients/__init__.py`) :
+après une mise à jour, le compteur repart de zéro pour mesurer la nouvelle version.
+
+Limite : une photo écartée d'office comme « pas un document » ne passe pas par la fenêtre.
+Un vrai document oublié de cette façon n'est pas compté (il reste visible sur le téléphone).
 
 ### Ce que fait l'application de chaque fichier reçu
 
@@ -111,9 +155,12 @@ puis fonctionne hors ligne.
 | `gestion_patients/pdf.py` | conversion en PDF, déplacement sans écrasement |
 | `gestion_patients/traitement.py` | traitement d'un fichier reçu, validation, rejet |
 | `gestion_patients/fenetre.py` | fenêtre de validation (Tkinter) |
+| `gestion_patients/suivi.py` | suivi anonyme des corrections, bilan, critère de passage en automatique |
 | `gestion_patients/application.py` | arrière-plan : surveillance, icône, notifications, instance unique |
 | `outil_test.py` | outil de test : rapport HTML local, lecture seule |
-| `installer.bat` | installation et lancement au démarrage |
+| `installer.bat` | installation (ou mise à jour) dans `C:\GestionPatients\Application`, lancement au démarrage |
+| `mettre_a_jour.bat` | mise à jour depuis un ZIP dézippé (appelle `installer.bat`) |
+| `arreter_application.ps1` | arrêt propre de l'application avant installation |
 
 ## Outil de test (étape actuelle)
 

@@ -41,6 +41,20 @@ CREATE TABLE IF NOT EXISTS attente (
     doublon_de   TEXT,               -- fichier final dont c'est peut-être un doublon
     recu_le      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS corrections (
+    -- Suivi anonyme : la proposition était-elle juste ? Aucun nom, aucune date de soin.
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    le             TEXT NOT NULL,      -- date de la vérification
+    version        TEXT,               -- version des règles qui avaient fait la proposition
+    type_propose   TEXT,
+    type_final     TEXT NOT NULL,      -- ordonnance / mutuelle / rejete / doublon
+    auto_possible  INTEGER NOT NULL,   -- aurait été rangé seul en classement automatique
+    exact          INTEGER NOT NULL,   -- nom de fichier proposé = nom retenu
+    erreurs        TEXT,               -- JSON : codes (nom_faux, date_absente…)
+    motifs         TEXT,               -- JSON : raisons de doute, sans chiffres
+    doublon_signale INTEGER NOT NULL,
+    squelette      TEXT                -- JSON : mise en page anonyme, seulement si mal lu
+);
 CREATE TABLE IF NOT EXISTS patients (
     cle          TEXT PRIMARY KEY    -- « nom prenom » normalisé
 );
@@ -73,7 +87,16 @@ class Journal:
         self.db = sqlite3.connect(chemin, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrer()
         self.db.commit()
+
+    def _migrer(self) -> None:
+        """Ajoute les colonnes des versions récentes à une base existante."""
+        colonnes = {r[1] for r in self.db.execute("PRAGMA table_info(attente)")}
+        for nom, type_ in (("auto_possible", "INTEGER DEFAULT 0"), ("squelette", "TEXT"),
+                           ("version", "TEXT")):
+            if nom not in colonnes:
+                self.db.execute(f"ALTER TABLE attente ADD COLUMN {nom} {type_}")
 
     @_protege
     def fermer(self) -> None:
@@ -141,6 +164,31 @@ class Journal:
     def retirer_attente(self, id_: int) -> None:
         self.db.execute("DELETE FROM attente WHERE id = ?", (id_,))
         self.db.commit()
+
+    # -------------------------------------------------------------- corrections
+
+    @_protege
+    def ajouter_correction(self, **champs) -> None:
+        champs.setdefault("le", datetime.now().isoformat(timespec="seconds"))
+        for cle in ("erreurs", "motifs", "squelette"):
+            if isinstance(champs.get(cle), list):
+                champs[cle] = json.dumps(champs[cle], ensure_ascii=False)
+        cles = ", ".join(champs)
+        self.db.execute(f"INSERT INTO corrections ({cles}) VALUES ({', '.join('?' * len(champs))})",
+                        tuple(champs.values()))
+        self.db.commit()
+
+    @_protege
+    def corrections(self) -> list[dict]:
+        res = []
+        for r in self.db.execute("SELECT * FROM corrections ORDER BY id"):
+            d = dict(r)
+            d["erreurs"] = json.loads(d["erreurs"] or "[]")
+            d["motifs"] = json.loads(d["motifs"] or "[]")
+            d["exact"], d["auto_possible"] = bool(d["exact"]), bool(d["auto_possible"])
+            d["doublon_signale"] = bool(d["doublon_signale"])
+            res.append(d)
+        return res
 
     # -------------------------------------------------------------- patients
 
