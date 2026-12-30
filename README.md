@@ -31,9 +31,10 @@ Doublons :
 - [x] Mise à jour en un double-clic (`mettre_a_jour.bat`)
 - [ ] Réglage de la lecture avec les bilans de corrections (puis classement automatique)
 - [ ] Sauvegarde chiffrée sur disque USB
-- [ ] Reprise de l'historique (fichiers reçus avant l'installation), après la bascule en
-      automatique : lecture en une nuit, période à définir pour éviter les doublons avec le
-      classement fait à la main
+- [ ] Reprise de tout l'historique **depuis le 01/01/2024** (ordonnances, mutuelles, transmissions),
+      après la bascule en automatique : aucun classement manuel antérieur, donc pas de doublon à
+      éviter. Lecture en une ou plusieurs nuits ; seuls les documents douteux passent par la fenêtre.
+      **D'ici là, ne pas supprimer les anciennes photos de `Entree`** : ce sont elles qui seront reprises.
 
 ## Installation de l'application
 
