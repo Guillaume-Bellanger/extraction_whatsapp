@@ -43,7 +43,13 @@ Doublons :
    - crée `C:\GestionPatients\` (Entree, Documents, Historique) ;
    - lance l'application à chaque ouverture de session ;
    - crée le raccourci **« Documents a verifier »** sur le Bureau.
-4. Dans Syncthing sur le PC, faire recevoir les photos WhatsApp dans `C:\GestionPatients\Entree`.
+4. Dans Syncthing, deux partages du téléphone (« Envoyer uniquement ») vers le PC (« Réception seulement ») :
+   - `…/WhatsApp/Media/WhatsApp Images` → `C:\GestionPatients\Entree\WhatsApp Images`
+   - `…/WhatsApp/Media/WhatsApp Documents` → `C:\GestionPatients\Entree\WhatsApp Documents`
+
+   WhatsApp ne classe pas par conversation : les médias de toutes les conversations arrivent,
+   y compris `Private` (groupes dont la « visibilité des médias » est désactivée, comme celui du
+   cabinet) et `Sent`. L'application trie par le contenu ; rien n'est jamais supprimé du téléphone.
 
 Le dossier dézippé peut ensuite être supprimé.
 
@@ -117,6 +123,14 @@ Un vrai document oublié de cette façon n'est pas compté (il reste visible sur
 | Même image recompressée | doublon : supprimé d'Entree |
 | Ordonnance ou mutuelle | original archivé dans `Documents\Originaux`, PDF dans `A_VERIFIER`, fenêtre de validation |
 | Après validation | PDF rangé dans `Ordonnances` ou `Mutuelles`, **jamais d'écrasement** (`_2`, `_3`…) |
+| Nom commençant par `TRANSMISSIONS` (PDF du groupe) | copié **tel quel** dans `Documents\Transmissions`, sous son nom d'origine, sans validation (`_2` si le nom existe déjà ; même fichier reçu deux fois : gardé une fois) |
+
+D'autres règles du même genre s'ajoutent dans `config.json`, réglage `classer_par_nom`
+(début du nom → sous-dossier de `Documents`, majuscules et accents indifférents) :
+
+```json
+"classer_par_nom": { "TRANSMISSIONS": "Transmissions" }
+```
 
 Le journal (`Historique\journal.db`) ne contient aucun texte de document. Le journal technique
 (`Historique\application.log`) ne contient aucun nom de patient.

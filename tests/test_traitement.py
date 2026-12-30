@@ -347,3 +347,61 @@ def test_passe_interrompue_entre_deux_fichiers(env):
     arret = threading.Event()
     arret.set()
     assert t.passe(arret).nouveaux_en_attente == 0
+
+
+# ------------------------------------------------------------------ rangement d'après le nom
+
+def recevoir_pdf(emp, nom: str, texte: str, sous_dossier="WhatsApp Documents") -> Path:
+    import pymupdf
+    dossier = emp.entree / sous_dossier
+    dossier.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), texte)
+    p = dossier / nom
+    doc.save(p)
+    doc.close()
+    ancien = time.time() - 60
+    os.utime(p, (ancien, ancien))
+    return p
+
+
+def test_transmissions_rangees_telles_quelles(env):
+    emp, _, journal, t, _ = env
+    recevoir_pdf(emp, "TRANSMISSIONS 12-12.pdf", "semaine 1")
+    recevoir_pdf(emp, "Transmissions 12-12.pdf", "semaine 2", "WhatsApp Documents/Private")
+    recevoir_pdf(emp, "transmission_du_jour.pdf", "pas le bon préfixe")   # sans S : analysé normalement
+    t.moteur.textes["transmission_du_jour.pdf"] = PRIVEE
+    bilan = t.passe()
+    assert bilan.classes == 2 and bilan.ignores == 1
+    dossier = emp.racine / "Documents" / "Transmissions"
+    assert fichiers(dossier) == ["TRANSMISSIONS 12-12.pdf", "Transmissions 12-12_2.pdf"] or \
+        fichiers(dossier) == ["TRANSMISSIONS 12-12.pdf", "Transmissions 12-12.pdf"]
+    assert journal.en_attente() == [] and fichiers(emp.entree) == []
+
+
+def test_transmission_recue_deux_fois_gardee_une_fois(env):
+    emp, _, _, t, _ = env
+    p = recevoir_pdf(emp, "TRANSMISSIONS.pdf", "contenu")
+    copie = emp.entree / "WhatsApp Documents" / "Sent"
+    copie.mkdir()
+    (copie / "TRANSMISSIONS.pdf").write_bytes(p.read_bytes())
+    os.utime(copie / "TRANSMISSIONS.pdf", (time.time() - 60,) * 2)
+    t.passe()
+    assert fichiers(emp.racine / "Documents" / "Transmissions") == ["TRANSMISSIONS.pdf"]
+
+
+def test_transmissions_anciennes_non_reprises(env):
+    emp, reglages, _, t, _ = env
+    p = recevoir_pdf(emp, "TRANSMISSIONS vieux.pdf", "x")
+    vieux = time.mktime((2026, 10, 1, 12, 0, 0, 0, 0, -1))
+    os.utime(p, (vieux, vieux))
+    t.passe()
+    assert not (emp.racine / "Documents" / "Transmissions").exists()
+
+
+def test_reglage_dossier_par_nom_reste_dans_documents(env):
+    emp, reglages, _, t, _ = env
+    reglages.classer_par_nom = {"BILAN": "../../Ailleurs"}
+    recevoir_pdf(emp, "BILAN sanguin.pdf", "x")
+    t.passe()
+    assert fichiers(emp.racine / "Documents" / "Ailleurs") == ["BILAN sanguin.pdf"]

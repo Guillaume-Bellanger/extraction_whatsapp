@@ -35,6 +35,9 @@ class Reglages:
     # Vérification supplémentaire chaque jour à cette heure (HH:MM) si le PC est allumé.
     # Laisser vide ("") pour ne vérifier qu'à l'ouverture.
     heure_verification: str = "19:00"
+    # Fichiers rangés tels quels, d'après le début de leur nom (sans lecture ni validation) :
+    # « début du nom » -> sous-dossier de Documents. Majuscules et accents indifférents.
+    classer_par_nom: dict = field(default_factory=lambda: {"TRANSMISSIONS": "Transmissions"})
     # Sauvegarde (étape suivante du projet)
     dossier_sauvegarde: str = ""
 

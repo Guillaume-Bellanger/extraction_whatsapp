@@ -5,6 +5,8 @@ Pour chaque photo ou PDF arrivé dans « Entree » :
   déjà vu (même fichier) ............ supprimé de Entree
   pas un document (photo privée) .... supprimé de Entree, rien n'est conservé
   même image recompressée ........... doublon, supprimé de Entree
+  nom commençant par TRANSMISSIONS… . copié tel quel dans Documents/Transmissions
+                                      (réglage « classer_par_nom »), sans lecture
   ordonnance / mutuelle ............. original archivé, PDF créé, puis
       - validation systématique (réglage par défaut) ou doute → A_VERIFIER + fenêtre
       - sinon ............................................... rangé directement
@@ -123,6 +125,9 @@ class Traitement:
             if self.journal.connu(emp_fichier):
                 self._nettoyer(chemin)
                 return "deja_vu"
+            dossier_nom = self._dossier_par_nom(chemin)
+            if dossier_nom is not None:
+                return self._ranger_par_nom(chemin, emp_fichier, dossier_nom)
             patients = self.journal.patients()
 
         r = analyser(chemin, self.moteur, patients)      # long : hors du verrou
@@ -159,6 +164,31 @@ class Traitement:
             return self._mettre_en_attente(chemin, r, emp_fichier, sig, raisons,
                                            origine["fichier"] if origine else None,
                                            auto_possible=r.statut == CLASSE and not type_doublon)
+
+    def _dossier_par_nom(self, chemin: Path) -> Path | None:
+        """Dossier de destination si le nom du fichier commence par un préfixe du réglage."""
+        nom = normaliser(chemin.stem).replace(" ", "")
+        for prefixe, dossier in (self.reglages.classer_par_nom or {}).items():
+            p = normaliser(prefixe).replace(" ", "")
+            nom_dossier = Path(str(dossier)).name           # jamais en dehors de Documents
+            if p and nom_dossier and nom.startswith(p):
+                return self.emp.racine / "Documents" / nom_dossier
+        return None
+
+    def _ranger_par_nom(self, chemin: Path, emp_fichier: str, dossier: Path) -> str:
+        """Copie le fichier sous son nom d'origine (photo convertie en PDF), sans écraser."""
+        dossier.mkdir(parents=True, exist_ok=True)
+        if chemin.suffix.lower() == ".pdf":
+            final = chemin_libre(dossier, chemin.name)
+            shutil.copy2(chemin, final)
+        else:
+            final = chemin_libre(dossier, chemin.stem + ".pdf")
+            vers_pdf(chemin, final)
+        self.journal.enregistrer(emp_fichier, "classe", nom_recu=chemin.name, type_=dossier.name.lower(),
+                                 fichier=str(final), nom_propose=final.name)
+        self._nettoyer(chemin)
+        log.info("Rangé d'après son nom dans %s : %s", dossier.name, chemin.name)
+        return "classe"
 
     def _chercher_doublon(self, r, sig: list[str]):
         """Doublon visuel (même image recompressée) ou de contenu (autre photo, même document)."""
