@@ -31,6 +31,9 @@ Doublons :
 - [x] Mise à jour en un double-clic (`mettre_a_jour.bat`)
 - [ ] Réglage de la lecture avec les bilans de corrections (puis classement automatique)
 - [ ] Sauvegarde chiffrée sur disque USB
+- [ ] Reprise de l'historique (fichiers reçus avant l'installation), après la bascule en
+      automatique : lecture en une nuit, période à définir pour éviter les doublons avec le
+      classement fait à la main
 
 ## Installation de l'application
 
