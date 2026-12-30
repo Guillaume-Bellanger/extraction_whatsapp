@@ -20,7 +20,7 @@ AUTRE = "autre"
 
 INDICES_ORDONNANCE = [
     (r"\bordonnance\b", 4),
-    (r"\bdocteur\b|\bdr\.? [a-z]", 2),
+    (r"\bdocteur\b|\bdr\b\.? ?[a-z]", 2),
     (r"\brpps\b", 2),
     (r"\badeli\b|\bfiness\b", 1),
     (r"infirmi|\bide\b|\bidel\b", 2),
@@ -46,7 +46,8 @@ INDICES_MUTUELLE = [
 ]
 
 # Conditions de structure
-PRESCRIPTEUR = r"\bdocteur\b|\bdr\.? ?[a-z]|\brpps\b|\badeli\b|\bfiness\b|\bmedecin\b|\bpr\.? [a-z]"
+# Le mot « médecin » seul ne suffit pas : les articles et cours sur les ordonnances l'emploient.
+PRESCRIPTEUR = r"\bdocteur\b|\bdr\b\.? ?[a-z]|\brpps\b|\badeli\b|\bfiness\b|\bpr\b\.? [a-z]"
 PATIENT = r"\b(monsieur|madame|mme|mlle|mademoiselle|mr)\b|\bm\.? [a-z]|\bnom\s*:|\bpatient"
 DATE_LE = r"\ble\s*\d{1,2}\s*([/.\-]\s*\d{1,2}|1?er|[a-z]{3,})"
 MARQUEURS_MUTUELLE = r"tiers payant|\bamc\b|validite|adherent|beneficiaire|mutuelle|mutualiste|complementaire"

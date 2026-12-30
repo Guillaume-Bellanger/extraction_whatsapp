@@ -65,6 +65,10 @@ _EXCLURE_AVANT = re.compile(
 )
 _FORMULE_FORTE = re.compile(
     r"([a-z]\s*,\s*le|\bfait\b.{0,30}\ble|\bdate\s*(de prescription|d'edition)?\s*:?)\s*$")
+_JOURS = r"(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
+# « Le 9 déc. 2026 », « Le lundi 15 décembre 2026 » seuls en début de ligne (logiciels médicaux)
+_LE_DEBUT_LIGNE = re.compile(rf"^\W*le\s*(?:{_JOURS}\s*)?$")
+_LE_AVANT = re.compile(rf"\ble\s*(?:{_JOURS}\s*)?$")
 
 
 def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Valeur:
@@ -83,9 +87,9 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
                 continue
             if d > aujourdhui + timedelta(days=2) or d < aujourdhui - timedelta(days=3 * 365):
                 continue
-            if _FORMULE_FORTE.search(avant):
+            if _FORMULE_FORTE.search(avant) or _LE_DEBUT_LIGNE.match(n[:pos]):
                 score = 3
-            elif re.search(r"\ble\s*$", avant):
+            elif _LE_AVANT.search(avant):
                 score = 2
             else:
                 score = 1
@@ -133,10 +137,12 @@ def annee_validite(lignes: list[str]) -> Valeur:
 
 CIVILITES = {
     "madame": "MME", "mme": "MME", "mademoiselle": "MME", "mlle": "MME",
-    "monsieur": "M", "mr": "M", "m.": "M",
+    "melle": "MME", "monsieur": "M", "mr": "M", "m.": "M",
 }
-_CIV_RE = re.compile(r"(?<![a-z])(madame|mademoiselle|monsieur|mme|mlle|mr|m\.)(?![a-z])\s*")
-_COUPURE = re.compile(r"\b(nee?s?|ne\(e\)|date de naissance|age|ddn|n[°o]|secu|nir|adresse|tel)\b|\d|\(")
+_CIV_RE = re.compile(r"(?<![a-z])(madame|mademoiselle|monsieur|mme|mlle|melle|mr|m\.)(?![a-z])\s*")
+# Fin du nom : « née le », âge, numéro, parenthèse, virgule (« Madame DUPONT Marie, âgée de… »)
+_COUPURE = re.compile(r"\b(nee?s?|ne\(e\)|ne·e|date de naissance|agee?|ddn|n[°o]|secu|nir|adresse|tel)\b"
+                      r"|\d|\(|,")
 
 MOTS_EXCLUS = {
     # colonnes et mots fréquents sur les attestations de mutuelle
@@ -223,43 +229,130 @@ def _apres_libelle(ligne: str, motif: re.Pattern) -> list[str] | None:
 
 
 def patient_par_libelles(lignes: list[str]) -> Patient | None:
-    """« Nom : DUPONT  Prénom : Marie » (logiciels médicaux, formulaires)."""
+    """« Nom : DUPONT  Prénom : Marie » (logiciels médicaux, formulaires).
+
+    Libellé combiné « Prénom de naissance / Nom de naissance : Marie DUPONT » :
+    les deux sont après le même « : », on les sépare par la casse."""
     nom = prenom = None
+    combine_prenom_dabord = False
     for ligne in lignes:
         if nom is None:
             nom = _apres_libelle(ligne, _LIBELLE_NOM)
+            if nom and re.search(r"pr[eé]noms?\b.*\bnom\b", ligne[:ligne.find(":") + 1] if ":" in ligne else "", re.I):
+                combine_prenom_dabord = True
         if prenom is None:
             prenom = _apres_libelle(ligne, _LIBELLE_PRENOM)
-    if nom:
-        return Patient(nom=" ".join(nom), prenom=" ".join(prenom) if prenom else None, fiable=True)
-    return None
+    if not nom:
+        return None
+    if prenom is None and len(nom) >= 2:
+        p = separer_nom_prenom(nom[:4], ordre_nom_dabord=not combine_prenom_dabord)
+        return p
+    return Patient(nom=" ".join(nom), prenom=" ".join(prenom) if prenom else None, fiable=True)
+
+
+def _deux_groupes(mots: list[str], depuis_la_fin: bool = False) -> list[str]:
+    """Garde au plus deux groupes de casse : « DUPONT Jean UNE FOIS » -> « DUPONT Jean ».
+
+    Un nom s'écrit « NOM Prénom » ou « Prénom NOM » : au-delà d'un changement de
+    casse, ce sont d'autres mots de la ligne (colonnes fusionnées par la lecture)."""
+    if not mots:
+        return mots
+    groupes: list[list[str]] = []
+    for m in (reversed(mots) if depuis_la_fin else mots):
+        if groupes and _est_majuscule(m) == _est_majuscule(groupes[-1][-1]):
+            groupes[-1].append(m)
+        else:
+            groupes.append([m])
+    garde = [m for g in groupes[:2] for m in g]
+    return list(reversed(garde)) if depuis_la_fin else garde
+
+
+_ROLE_AVANT = re.compile(r"(cadre|secretari|chef|direct|contact|responsable|assistante?|interne)\W*$")
+_AGE = re.compile(r"\b\d{1,3}\s*ans\b")
+_NE_AGE = re.compile(r"\bn[ée](?:e|\(e\)|·e)?(?![a-z])(?!\s*le\b)(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ'\-]+){0,2}\s*(?:\d{1,3}\s*ans\b|$)",
+                     re.I)
+_NE_LE = re.compile(r"\bn[ée](?:e|\(e\)|·e)?\s*le\s*\d")
+_DOCTEUR = re.compile(r"\b(?:docteur|dr|pr)\b\.?\s*(?:[A-Za-zÀ-ÖØ-öø-ÿ]\.\s*)?(?:[A-Za-zÀ-ÖØ-öø-ÿ'\-]+\s*){1,2}", re.I)
+
+
+def _candidats_civilite(lignes: list[str]):
+    """(score, ordre, Patient) pour chaque « Madame / Monsieur / M. / Pour … » trouvé."""
+    for i, ligne in enumerate(lignes):
+        n = sans_accents(ligne).lower()
+        suivante = lignes[i + 1] if i + 1 < len(lignes) else ""
+        reperes = []                       # (position de fin de la civilité, civilité)
+        for m in _CIV_RE.finditer(n):
+            reperes.append((m.start(), m.end(), CIVILITES[m.group(1)]))
+        for m in _M_SANS_POINT.finditer(ligne):
+            reperes.append((m.start(), m.end(), "M"))
+        m = re.match(r"\s*pour\s+(?:(madame|mademoiselle|monsieur|mme|mlle|melle|mr|m)\b\.?|[a-z]{1,4}\.)?\s*", n)
+        if m and m.end() < len(n):
+            reperes.append((m.start(), m.end(), CIVILITES.get(m.group(1) or "", "M" if m.group(1) == "m" else None)))
+        m = _LIBELLE_PATIENT.search(sans_accents(ligne))
+        if m:
+            reperes.append((m.start(), m.end(), None))
+        for debut, fin, civ in reperes:
+            avant = n[:debut]
+            # « Dr M. DUPONT » : c'est le médecin ; « Cadre de santé : Mme X » : un soignant
+            if re.search(r"\b(docteur|dr|pr)\b\.?\s*$", avant) or _ROLE_AVANT.search(avant.rstrip(" :")):
+                continue
+            reste = ligne[fin:]
+            mots = _deux_groupes(_mots(_segment_patient(reste))[:5])
+            if not mots and suivante:      # nom écrit sur la ligne suivante
+                mots = _deux_groupes(_mots(_segment_patient(suivante))[:5])
+            if not mots or not all(m[0].isupper() for m in mots):   # « Pour une durée de… »
+                continue
+            # Un âge ou une date de naissance juste après : c'est bien le patient.
+            proche = sans_accents(reste + " " + suivante).lower()
+            score = 2 + (2 if _AGE.search(proche) or _NE_LE.search(proche) else 0)
+            p = separer_nom_prenom(mots, ordre_nom_dabord=False)
+            p.civilite = civ
+            yield score, i, p
+
+
+def _candidats_age(lignes: list[str]):
+    """« DUPONT Marie Né(e) DUPONT 72 ans » (logiciels hospitaliers), sans civilité."""
+    for i, ligne in enumerate(lignes):
+        n = sans_accents(ligne)
+        m = _NE_AGE.search(n)
+        if not m:
+            continue
+        # l'âge suit, sur la même ligne ou seul sur l'une des deux lignes suivantes
+        if not _AGE.search(n[m.start():]) and not any(_AGE.fullmatch(l.strip()) for l in lignes[i + 1:i + 3]):
+            continue
+        avant = ligne[:m.start()]
+        avant = re.split(r"[:)]", avant)[-1]
+        avant = _DOCTEUR.sub(" ", avant)
+        mots = _deux_groupes(_mots(avant)[-4:], depuis_la_fin=True)
+        if len(mots) >= 2:
+            yield 3, i, separer_nom_prenom(mots, ordre_nom_dabord=True)
+
+
+def _candidat_virgule_nee(lignes: list[str]):
+    """« … DUPONT Marie, de nom d'usage …, née le 12/03/1951 » : le nom avant la 1re virgule."""
+    for i, ligne in enumerate(lignes):
+        n = sans_accents(ligne).lower()
+        m = _NE_LE.search(n)
+        if not m or "," not in ligne[:m.start()] or re.match(r"\s*n[ée]", n):
+            continue
+        avant = ligne[:ligne.index(",")]
+        mots = _deux_groupes(_mots(avant)[-4:], depuis_la_fin=True)
+        if len(mots) >= 2:
+            p = separer_nom_prenom(mots, ordre_nom_dabord=True)
+            p.fiable = False
+            p.raison = "nom trouvé sans civilité (avant « née le »)"
+            yield 1, i, p
 
 
 def patient_ordonnance(lignes: list[str]) -> Patient:
     p = patient_par_libelles(lignes)
     if p:
         return p
-    for i, ligne in enumerate(lignes):
-        n = sans_accents(ligne).lower()
-        if re.search(r"\b(docteur|dr)\b", n):
-            continue
-        m = _CIV_RE.search(n)
-        if m:
-            civ, fin = CIVILITES[m.group(1)], m.end()
-        else:
-            m = _M_SANS_POINT.search(ligne) or _LIBELLE_PATIENT.search(sans_accents(ligne))
-            if not m:
-                continue
-            civ, fin = ("M" if m.re is _M_SANS_POINT else None), m.end()
-        mots = _mots(_segment_patient(ligne[fin:]))
-        if not mots and i + 1 < len(lignes):  # nom écrit sur la ligne suivante
-            mots = _mots(_segment_patient(lignes[i + 1]))
-        if not mots:
-            continue
-        # « Monsieur Jean DUPONT » : prénom puis nom dans un courrier de médecin
-        p = separer_nom_prenom(mots[:5], ordre_nom_dabord=False)
-        p.civilite = civ
-        return p
+    # Plusieurs personnes peuvent être citées (médecins, cadre de santé…) : on garde
+    # celle qui a l'air d'être le patient (âge, date de naissance), sinon la première.
+    candidats = [*_candidats_civilite(lignes), *_candidats_age(lignes), *_candidat_virgule_nee(lignes)]
+    if candidats:
+        return max(candidats, key=lambda c: (c[0], -c[1]))[2]
     # Repli : la ligne juste avant « Né(e) le … »
     for i, ligne in enumerate(lignes[1:], start=1):
         if re.match(r"\s*(nee?|ne\(e\))\s+le\b", sans_accents(ligne).lower()):
@@ -293,7 +386,9 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
 
     for i, l in enumerate(lignes):
         n = normaliser(l)
-        if ("nom" in n and "prenom" in n) or "beneficiaire" in n:
+        # En-tête de tableau, pas une phrase (« …la carte du ou des bénéficiaires concernés… »)
+        en_tete = ("nom" in n and "prenom" in n) or ("beneficiaire" in n and len(n.split()) <= 12)
+        if en_tete:
             # suite de la ligne d'en-tête (l'OCR fusionne parfois en-tête et première ligne)
             m = re.search(r"(pr[eé]noms?|b[ée]n[ée]ficiaires?(\s*\(s\))?)", l, re.I)
             if m:

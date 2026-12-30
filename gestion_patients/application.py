@@ -234,7 +234,21 @@ def main() -> int:
     ap.add_argument("--bilan", action="store_true", help="affiche le bilan anonyme des corrections")
     ap.add_argument("--structures", action="store_true",
                     help="affiche la structure anonyme des documents mal lus")
+    ap.add_argument("--reevaluer", type=Path, metavar="FICHIER",
+                    help="relit les documents déjà validés avec les règles actuelles ; bilan anonyme dans FICHIER")
     a = ap.parse_args()
+
+    if a.reevaluer:
+        from .reevaluation import reevaluer
+        emp, _ = charger(a.racine)
+        journal = Journal(emp.base)
+        try:
+            bilan, structures = reevaluer(emp, journal)
+        finally:
+            journal.fermer()
+        a.reevaluer.write_text(bilan + "\n\n\n" + structures + "\n", encoding="utf-8")
+        print(f"Bilan anonyme écrit dans {a.reevaluer}")
+        return 0
 
     if a.bilan or a.structures:
         from .suivi import bilan_texte, structures_texte

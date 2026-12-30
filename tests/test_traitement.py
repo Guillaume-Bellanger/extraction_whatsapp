@@ -405,3 +405,31 @@ def test_reglage_dossier_par_nom_reste_dans_documents(env):
     recevoir_pdf(emp, "BILAN sanguin.pdf", "x")
     t.passe()
     assert fichiers(emp.racine / "Documents" / "Ailleurs") == ["BILAN sanguin.pdf"]
+
+
+# ------------------------------------------------------------------ réévaluation
+
+from gestion_patients.reevaluation import lire_nom_final, reevaluer
+
+
+def test_lire_nom_final():
+    assert lire_nom_final("ordonnance", "LE-GALL_MME_2026-12-09_2.pdf") == {
+        "nom": "LE-GALL", "prenom": None, "civilite": "MME", "date_": date(2026, 12, 9), "annee": None}
+    assert lire_nom_final("mutuelle", "DUBOIS_PIERRE_2027.pdf")["annee"] == 2027
+    assert lire_nom_final("ordonnance", "scan.pdf") is None
+
+
+def test_reevaluation_des_documents_valides(env):
+    emp, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    recevoir("IMG-20261128-WA0002.jpg", MUTUELLE, 4)
+    t.passe()
+    ordo, mut = journal.en_attente()
+    t.valider(ordo["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))   # proposition juste
+    t.valider(mut["id"], "mutuelle", "DUBOIS-LEROY", "Pierre", None, None, 2027)        # nom corrigé
+    bilan, structures = reevaluer(emp, journal, t.moteur, progression=lambda *_: None)
+    assert "2 document(s) relu(s)" in bilan
+    assert "Nom de fichier proposé exact, sans retouche : 1/2" in bilan
+    assert "1 × nom faux" in bilan
+    assert "DUBOIS" not in (bilan + structures).upper()
+    assert "Document 1 : proposé mutuelle" in structures

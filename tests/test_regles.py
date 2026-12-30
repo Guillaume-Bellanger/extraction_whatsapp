@@ -202,3 +202,108 @@ def test_doublons():
     assert comparer(a, _R("h3", 0, "DUBOIS_PIERRE_2026-11-02.pdf", texte))[0] == CONTENU
     autre_ordo = ["Docteur TEST", "Paris, le 02/11/2026", "Monsieur DUBOIS Pierre", "injection insuline matin soir"]
     assert comparer(a, _R("h4", 0, "DUBOIS_PIERRE_2026-11-02.pdf", autre_ordo))[0] is None
+
+
+# ---------------------------------------------------------------------------
+# Mises en page relevées dans le bilan du 30/12/2026 (squelettes anonymes,
+# noms et dates fictifs).
+
+from gestion_patients.extraction import patient_mutuelle  # noqa: E402
+from gestion_patients.classification import AUTRE, classer  # noqa: E402
+
+
+def nom_prenom(p):
+    return (p.nom, p.prenom)
+
+
+def test_patient_apres_pour():
+    lignes = ["HÔPITAL SAINT EXEMPLE", "Docteur MARTIN Paul", "Créteil, le 12/12/2026",
+              "Pour Mrne. Lucie BERNARD", "ORDONNANCE", "Faire pratiquer par IDE à domicile"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("BERNARD", "Lucie")
+
+
+def test_pour_une_duree_n_est_pas_un_patient():
+    lignes = ["Docteur MARTIN Paul", "Pour une durée de 15 jours"]
+    assert patient_ordonnance(lignes).nom is None
+
+
+def test_hopital_patient_avec_age_prefere_au_cadre_de_sante():
+    lignes = ["HÔPITAL SERVICE DES BRÛLÉS", "Docteur DUPRE Anne", "Dr LEROY Marc",
+              "Dr ROUX Paul Créteil, le 12/12/2026",
+              "Dr BLANC Eve M DURAND Henri 81 ans",
+              "Cadre de santé :", "Mme PETIT Julie", "Mme MOREAU Lise"]
+    p = patient_ordonnance(lignes)
+    assert nom_prenom(p) == ("DURAND", "Henri") and p.civilite == "M"
+
+
+def test_virgule_coupe_le_prenom():
+    lignes = ["Docteur DUPRE Anne", "Créteil, le 12/12/2026 à 10:30",
+              "99 9 et les huit jours Madame GARNIER Rose, âgée de 84 ans, née le 01/02/1942, 152 cm"]
+    p = patient_ordonnance(lignes)
+    assert nom_prenom(p) == ("GARNIER", "Rose") and p.civilite == "MME"
+
+
+def test_logiciel_hospitalier_nom_prenom_ne_age():
+    lignes = ["CENTRE HOSPITALIER EXEMPLE", "N° Pat Ext : FAURE Denise Ne FAURE 79 ans",
+              "01 02 03 04 05 Né le 03/04/1947 (F) IPP:1234567890", "Dr Paul RICHARD Unité : CHIR Plaies"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("FAURE", "Denise")
+
+
+def test_logiciel_hospitalier_tout_en_majuscules():
+    lignes = ["Docteur Anne DUPRE", "Né le 03/04/1947 (F) FAURE DENISE Né FAURE 79 ans A CRETEIL"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("FAURE", "DENISE")
+
+
+def test_medecin_et_patient_sur_la_meme_ligne():
+    lignes = ["Dr Anne DUPRE Henri LAMBERT né·e Henri", "médecin généraliste 0 12 34 56 789 999 99",
+              "81 ans", "le 12 décembre 2026"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("LAMBERT", "Henri")
+
+
+def test_colonnes_fusionnees_apres_le_nom():
+    lignes = ["HOPITAL EXEMPLE", "9 rue Exemple, 94000 CRETEIL Dr ROUX Paul Date du jour 15/12/2026 "
+              "Monsieur VIDAL Louis UNE ADRESSE", "Le lundi 15 décembre 2026",
+              "CHEF DU CENTRE M. J.MOREL"]
+    p = patient_ordonnance(lignes)
+    assert nom_prenom(p) == ("VIDAL", "Louis") and p.civilite == "M"
+
+
+def test_libelle_combine_prenom_nom():
+    lignes = ["Dr Paul ROUX", "Le 12 déc. 2026",
+              "Prénom de naissance / Nom de naissance: Claire FONTAINE", "Né(e)le:01/02/1950- Sexe: F"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("FONTAINE", "Claire")
+
+
+def test_nom_avant_virgule_et_nee_le():
+    lignes = ["Docteur Paul ROUX", "Centre de Traitement des", "Brûlés Hôpital Saint BLANC Agnès, de nom d'usage, , née le 01/02/1950,"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("BLANC", "Agnès")
+
+
+def test_date_le_jour_de_la_semaine():
+    lignes = ["Compte rendu du 01/12/2026", "Le lundi 15 décembre 2026", "Monsieur VIDAL Louis"]
+    v = date_prescription(lignes, AUJ.replace(month=12, day=20))
+    assert v.valeur == date(2026, 12, 15) and v.fiable
+
+
+def test_date_le_abregee_en_debut_de_ligne():
+    lignes = ["Dr Paul ROUX", "Rappel vaccin le 05/12/2026", "Le 9 déc. 2026", "M. VIDAL Louis"]
+    v = date_prescription(lignes, AUJ.replace(month=12, day=20))
+    assert v.valeur == date(2026, 12, 9) and v.fiable
+
+
+def test_article_sur_les_ordonnances_n_est_pas_une_ordonnance():
+    lignes = ["L'ordonnance infirmière, qu'est-ce que c'est ?", "Le patient s'adresse directement à son infirmière",
+              "Le médecin prescrit le soin : pansement à faire par IDE", "Article du 9 mai 2026",
+              "« Faire des pansements tous les jours » n'est pas une ordonnance de soins"]
+    assert classer(lignes)[0] == AUTRE
+
+
+def test_mutuelle_phrase_longue_avec_beneficiaires_ignoree():
+    lignes = ["94000 CRETEIL CEDEX", "Madame, vous trouverez ci-joint votre carte de tiers payant.",
+              "Si vous constatez une erreur, merci de nous retourner la carte du ou des bénéficiaires "
+              "concernés à notre adresse ; MUTUELLE EXEMPLE SERVICE CLIENT 94000",
+              "94000 CRETEIL CEDEX",
+              "votre MGX 2027 Carte éditée le : 01.12.2026",
+              "Période de validité : 01/01/2027 au 31/12/2027"]
+    p = patient_mutuelle(lignes)
+    assert p.nom is None and not p.fiable

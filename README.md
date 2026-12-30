@@ -112,6 +112,12 @@ parmi ces derniers (mauvais nom, ou photo rangée alors que ce n'était pas un d
 On passe alors `validation_systematique` à `false` dans `config.json` : les documents sûrs sont
 rangés seuls, les douteux continuent d'arriver dans la fenêtre.
 
+Après une mise à jour des règles, double-cliquer sur **`reevaluer.bat`**
+(dans `C:\GestionPatients\Application`) : les ordonnances et mutuelles déjà validées sont relues
+avec les nouvelles règles, et un bilan anonyme est écrit dans
+`C:\GestionPatients\Historique\reevaluation.txt`. Résultat optimiste (règles corrigées à partir de
+ces mêmes documents) : la vraie mesure reste le bilan des nouveaux documents.
+
 Les statistiques sont comptées **par version** des règles (`gestion_patients/__init__.py`) :
 après une mise à jour, le compteur repart de zéro pour mesurer la nouvelle version.
 
@@ -173,10 +179,12 @@ puis fonctionne hors ligne.
 | `gestion_patients/pdf.py` | conversion en PDF, déplacement sans écrasement |
 | `gestion_patients/traitement.py` | traitement d'un fichier reçu, validation, rejet |
 | `gestion_patients/fenetre.py` | fenêtre de validation (Tkinter) |
+| `gestion_patients/reevaluation.py` | réévaluation des documents validés avec les règles actuelles |
 | `gestion_patients/suivi.py` | suivi anonyme des corrections, bilan, critère de passage en automatique |
 | `gestion_patients/application.py` | arrière-plan : surveillance, icône, notifications, instance unique |
 | `outil_test.py` | outil de test : rapport HTML local, lecture seule |
 | `installer.bat` | installation (ou mise à jour) dans `C:\GestionPatients\Application`, lancement au démarrage |
+| `reevaluer.bat` | relit les documents déjà validés avec les règles actuelles (bilan anonyme) |
 | `mettre_a_jour.bat` | mise à jour depuis un ZIP dézippé (appelle `installer.bat`) |
 | `arreter_application.ps1` | arrêt propre de l'application avant installation |
 
