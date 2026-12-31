@@ -238,6 +238,7 @@ def _segment_patient(ligne: str) -> str:
 _M_SANS_POINT = re.compile(r"(?<![A-Za-zÀ-ÖØ-öø-ÿ])M\.?\s+(?=[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ'\-]+\b)")
 _LIBELLE_NOM = re.compile(r"\bnom(?:\s+(?:de naissance|d'usage|du patient|de famille|marital))?\s*:\s*", re.I)
 _LIBELLE_PRENOM = re.compile(r"\bpr[eé]noms?\s*:\s*", re.I)
+_LIBELLE_NOM_NAISSANCE = re.compile(r"\bnom\s+de\s+naissance\s*:\s*", re.I)
 _LIBELLE_NOM_USAGE = re.compile(r"\bnom\s+(?:d'usage|usuel|utilise|marital|d'epouse)\s*:\s*", re.I)
 # « NOM/Prénom : », « Nom et prénom : », « Prénom de naissance / Nom de naissance : »
 _LIBELLE_COMBINE = re.compile(r"\b(nom|pr[eé]noms?)(?:\s+de naissance)?\s*(?:/|-|&|\bet\b)?\s*"
@@ -287,17 +288,24 @@ def patient_par_libelles(lignes: list[str]) -> Patient | None:
             if mots:
                 prenom_dabord = m.group(1).lower().startswith("pr")
                 return separer_nom_prenom(_deux_groupes(mots[:4]), ordre_nom_dabord=not prenom_dabord)
-    nom_usage = nom = prenom = None
+    nom_usage = nom_naissance = nom = prenom = None
     for ligne in lignes:
         nom_usage = nom_usage or _apres_libelle(ligne, _LIBELLE_NOM_USAGE)
+        nom_naissance = nom_naissance or _apres_libelle(ligne, _LIBELLE_NOM_NAISSANCE)
         nom = nom or _apres_libelle(ligne, _LIBELLE_NOM)
         prenom = prenom or _apres_libelle(ligne, _LIBELLE_PRENOM)
+    deux_noms = bool(nom_usage and nom_naissance
+                     and [m.upper() for m in nom_usage] != [m.upper() for m in nom_naissance])
     nom = nom_usage or nom          # le nom d'usage (marital) passe avant le nom de naissance
     if not nom:
         return None
     if prenom is None and len(nom) >= 2:
-        return separer_nom_prenom(_deux_groupes(nom[:4]), ordre_nom_dabord=True)
-    return Patient(nom=" ".join(nom), prenom=" ".join(prenom) if prenom else None, fiable=True)
+        p = separer_nom_prenom(_deux_groupes(nom[:4]), ordre_nom_dabord=True)
+    else:
+        p = Patient(nom=" ".join(nom), prenom=" ".join(prenom) if prenom else None, fiable=True)
+    if deux_noms:   # cas déjà corrigé à la main : on fait vérifier
+        p.fiable, p.raison = False, "nom d'usage et nom de naissance différents"
+    return p
 
 
 def _deux_groupes(mots: list[str], depuis_la_fin: bool = False) -> list[str]:

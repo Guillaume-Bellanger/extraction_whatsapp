@@ -404,3 +404,9 @@ def test_mme_x_prenom_nee_y_nom_d_usage_seul():
     lignes = ["Dr Anne DUPRE Cabinet du Dr ROUX", "Créteil, le 28/12/2026", "Identification du patient",
               "Mme MERCIER Suzanne, né(e) LAMBERT Suzanne, né(e) le 01/02/1950"]
     assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_deux_noms_differents_a_verifier():
+    lignes = ["Docteur ROUX Paul", "Nom utilisé : MERCIER - Nom de naissance : LAMBERT - 1er prénom : SUZANNE"]
+    p = patient_ordonnance(lignes)
+    assert p.nom == "MERCIER" and not p.fiable
