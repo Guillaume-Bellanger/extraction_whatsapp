@@ -433,3 +433,20 @@ def test_reevaluation_des_documents_valides(env):
     assert "1 × nom faux" in bilan
     assert "DUBOIS" not in (bilan + structures).upper()
     assert "Document 1 : proposé mutuelle" in structures
+
+
+# ------------------------------------------------------------------ reprise de l'historique
+
+def test_reprise_progression_et_date_de_reference(env):
+    emp, reglages, journal, t, recevoir = env
+    reglages.traiter_depuis = "2024-01-01"
+    vieille = ["Docteur Jean EXEMPLE", "RPPS 10101010101", "Thiais, le 28/12/2023",
+               "Monsieur Pierre DUBOIS", "Faire pansement tous les 2 jours à domicile"]
+    recevoir("IMG-20240102-WA0001.jpg", vieille, 1)     # reçue en 2024, datée de fin 2023
+    recevoir("IMG-20261127-WA0002.jpg", PRIVEE, 2)
+    vus = []
+    bilan = t.passe(au_fil=vus.append)
+    assert vus == ["attente", "ignore"] and t.progression == (0, 0)
+    assert bilan.nouveaux_en_attente == 1
+    (doc,) = journal.en_attente()
+    assert doc["date"] == "2023-12-28"        # jugée par rapport à la date de réception

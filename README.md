@@ -24,6 +24,16 @@ Femmes mariées : le fichier porte le **nom d'usage** seul, même quand le nom d
 indiqué (« Madame MERCIER née LAMBERT Suzanne » → `MERCIER_SUZANNE_2026-12-28.pdf`).
 Date d'une ordonnance : la date imprimée par le médecin (« Ville, le … », « Le 28-12-2026 10.30 »).
 
+## Reprise de l'historique
+
+Double-clic sur `C:\GestionPatients\Application\reprendre_historique.bat` (date de départ :
+01/01/2024 ; une autre date peut être passée en argument, ex. `reprendre_historique.bat 2025-01-01`).
+Les fichiers reçus depuis cette date et encore présents dans `Entree` sont lus ; ordonnances et
+mutuelles arrivent dans la fenêtre de validation au fur et à mesure, les transmissions sont
+rangées directement. Plusieurs heures possibles : laisser le PC allumé et branché.
+Avancement : menu de l'icône, ligne « Lecture en cours : N / total ».
+Les fichiers déjà traités (journal) ne sont jamais relus.
+
 ## État du projet
 
 - [x] Spécification

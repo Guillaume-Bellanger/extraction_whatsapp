@@ -61,6 +61,7 @@ class Traitement:
         self._moteur = moteur
         self.verrou = threading.RLock()   # le journal est partagé avec la fenêtre
         self._echecs: dict[Path, int] = {}
+        self.progression: tuple[int, int] = (0, 0)   # (fichiers lus, total) de la passe en cours
 
     @property
     def moteur(self):
@@ -88,14 +89,22 @@ class Traitement:
                 continue
         return sorted(res, key=lambda p: (date_reception(p), p.name))
 
-    def passe(self, arret: threading.Event | None = None) -> Bilan:
+    def passe(self, arret: threading.Event | None = None, au_fil=None) -> Bilan:
         """Traite les fichiers en attente dans Entree ; s'interrompt entre deux
-        fichiers si `arret` est levé (fermeture de l'application, mise à jour)."""
+        fichiers si `arret` est levé (fermeture de l'application, mise à jour).
+
+        `au_fil(statut)` est appelé après chaque fichier : une reprise d'historique
+        peut durer des heures, les documents à valider arrivent au fur et à mesure."""
         bilan = Bilan()
-        for chemin in self.fichiers_a_traiter():
+        fichiers = self.fichiers_a_traiter()
+        self.progression = (0, len(fichiers))
+        for n, chemin in enumerate(fichiers, 1):
             if arret is not None and arret.is_set():
                 break
             statut = self.traiter(chemin)
+            self.progression = (n, len(fichiers))
+            if au_fil is not None:
+                au_fil(statut)
             if statut == "attente":
                 bilan.nouveaux_en_attente += 1
             elif statut == "classe":
@@ -106,6 +115,7 @@ class Traitement:
                 bilan.doublons += 1
             elif statut == "erreur":
                 bilan.erreurs += 1
+        self.progression = (0, 0)
         return bilan
 
     def _nettoyer(self, chemin: Path) -> None:
@@ -130,7 +140,9 @@ class Traitement:
                 return self._ranger_par_nom(chemin, emp_fichier, dossier_nom)
             patients = self.journal.patients()
 
-        r = analyser(chemin, self.moteur, patients)      # long : hors du verrou
+        # Date de référence = date de réception : une ordonnance de 2024 reprise
+        # aujourd'hui est jugée par rapport à 2024 (dates impossibles, trop anciennes).
+        r = analyser(chemin, self.moteur, patients, aujourdhui=date_reception(chemin))   # long : hors du verrou
 
         with self.verrou:
             if r.statut == ERREUR:

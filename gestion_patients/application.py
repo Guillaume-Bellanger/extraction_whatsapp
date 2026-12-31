@@ -82,8 +82,16 @@ class Application:
 
     def verifier(self, motif: str) -> None:
         """Une vérification du dossier Entree, puis libération du moteur de lecture."""
+        signale = False
+
+        def au_fil(statut: str) -> None:   # reprise longue : prévenir dès le premier document
+            nonlocal signale
+            if statut == "attente" and not signale:
+                signale = True
+                self.evenements.put("nouveaux")
+
         try:
-            bilan = self.traitement.passe(self.arret)
+            bilan = self.traitement.passe(self.arret, au_fil)
             log.info("Vérification (%s) : %s", motif, bilan)
             # Rappel à chaque vérification tant que des documents attendent.
             if self.journal.nombre_en_attente():
@@ -134,6 +142,8 @@ class Application:
         menu = pystray.Menu(
             pystray.MenuItem(lambda item: f"Documents à vérifier ({self.journal.nombre_en_attente()})",
                              action("ouvrir"), default=True),
+            pystray.MenuItem(lambda item: "Lecture en cours : {} / {} fichiers".format(*self.traitement.progression),
+                             None, enabled=False, visible=lambda item: self.traitement.progression[1] > 1),
             pystray.MenuItem("Ouvrir le dossier des documents", action("dossier")),
             pystray.MenuItem("Vérifier les nouveaux fichiers maintenant", action("maintenant")),
             pystray.MenuItem("Bilan de lecture (anonyme)", action("bilan")),
@@ -236,7 +246,20 @@ def main() -> int:
                     help="affiche la structure anonyme des documents mal lus")
     ap.add_argument("--reevaluer", type=Path, metavar="FICHIER",
                     help="relit les documents déjà validés avec les règles actuelles ; bilan anonyme dans FICHIER")
+    ap.add_argument("--traiter-depuis", metavar="AAAA-MM-JJ",
+                    help="change la date à partir de laquelle les fichiers reçus sont traités, puis s'arrête")
     a = ap.parse_args()
+
+    if a.traiter_depuis:
+        import json
+        from datetime import date as _date
+        _date.fromisoformat(a.traiter_depuis)            # refuse une date mal écrite
+        emp, _ = charger(a.racine)
+        donnees = json.loads(emp.fichier_reglages.read_text(encoding="utf-8"))
+        donnees["traiter_depuis"] = a.traiter_depuis
+        emp.fichier_reglages.write_text(json.dumps(donnees, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"Fichiers traités à partir du {a.traiter_depuis}")
+        return 0
 
     if a.reevaluer:
         from .reevaluation import reevaluer
