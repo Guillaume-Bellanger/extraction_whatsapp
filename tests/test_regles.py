@@ -307,3 +307,51 @@ def test_mutuelle_phrase_longue_avec_beneficiaires_ignoree():
               "Période de validité : 01/01/2027 au 31/12/2027"]
     p = patient_mutuelle(lignes)
     assert p.nom is None and not p.fiable
+
+
+# --- deuxième série (réévaluation du 31/12/2026)
+
+def test_libelle_nom_slash_prenom():
+    lignes = ["SERVICE DE SOINS DU PATIENT", "12 bis rue Exemple NOM/Prénom : GIRARD Odette",
+              "94000 CRETEIL Date de naissance : 01.02.1940", "Date:28.12.2026", "Docteur ROUX Paul RPPS:12345678901"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("GIRARD", "Odette")
+
+
+def test_nom_d_usage_prefere_au_nom_de_naissance():
+    lignes = ["Docteur ROUX Paul", "Créteil, le 28/12/2026",
+              "Nom utilisé : MERCIER - Nom de naissance : LAMBERT - 1er prénom : SUZANNE - "
+              "Liste Prénoms : SUZANNE MARIE Prénom utilisé : - Sexe : F"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "SUZANNE")
+
+
+def test_agee_de_sans_civilite_lisible():
+    lignes = ["Docteur ROUX Paul", "Ordonnance du 28/12/2026 à 10:30",
+              "N° sécu (à remplir par l'assuré(e))) Mrne GIRARD Odette Agée de 86 ans et 3 mois Née le 01/02/1940"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("GIRARD", "Odette")
+
+
+def test_libelle_patient_nom_d_abord():
+    lignes = ["Docteur ROUX Paul Patient(e) : GIRARD ODETTE", "Né(e) le 01/02/1940", "CRETEIL, le lundi 28 décembre 2026"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("GIRARD", "ODETTE")
+
+
+def test_date_le_avec_tirets():
+    lignes = ["Dr ROUX Paul", "Le-28-12-2026 10.30.00", "Mme Odette GIRARD", "12-03.25"]
+    v = date_prescription(lignes, date(2026, 12, 30))
+    assert v.valeur == date(2026, 12, 28) and v.fiable
+
+
+def test_date_chiffre_colle_au_le_incertaine():
+    lignes = ["Dr ROUX Paul", "Le9 déc. 2026", "M. VIDAL Louis"]
+    v = date_prescription(lignes, date(2026, 12, 30))
+    assert v.valeur == date(2026, 12, 9) and not v.fiable
+
+
+def test_mutuelle_naissance_rang_nss():
+    lignes = ["Attestation éditée le: 01/12/2026 N°AMC :12345678 N° adhérent: 1234567 Période de validité:",
+              "Nom Prénom DROITS EN COURS OUVERTS Typ. Conv. : CSR",
+              "Date de naissance - Rang - N°S.S. - Nom 01/02/1950-1-1234567890123-45 GIRARD Odette DROITS PHAR 100%",
+              "Du 01/01/2027 au 31/12/2027"]
+    p = patient_mutuelle(lignes)
+    assert nom_prenom(p) == ("GIRARD", "Odette")
+    assert annee_validite(lignes).valeur == 2027
