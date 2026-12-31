@@ -355,3 +355,13 @@ def test_mutuelle_naissance_rang_nss():
     p = patient_mutuelle(lignes)
     assert nom_prenom(p) == ("GIRARD", "Odette")
     assert annee_validite(lignes).valeur == 2027
+
+
+def test_mutuelle_en_tete_en_majuscules_et_periode_avant_le_mot():
+    lignes = ["santé ATTESTATION DE TIERS PAYANT", "TYP CONV: N° AMC: 12345678",
+              "BÉNÉFICIAIRE(S) DU TIERS PAYANT N° ADHÉRENT : 12345678 01/01/2027 au31/12/2027 PÉRIODE DE VALIDITE: Droits en cours ouverts",
+              "Nom & Prénom PROFESSIONNELS DE SANTÉ CONCERNÉS PAR LE TIERS PAYANT",
+              "01/02/1950 02/03/1952 Né(e) le 100% PHAR"]
+    assert annee_validite(lignes).valeur == 2027
+    p = patient_mutuelle(lignes)
+    assert p.nom is None or "SANT" not in p.nom

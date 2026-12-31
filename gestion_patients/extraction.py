@@ -115,12 +115,20 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
 _NAISSANCE_RANG_NSS = re.compile(r"\d{1,2}\s?/\s?\d{1,2}\s?/\s?\d{4}\s*-\s*\d{1,2}\s*-\s*\d{13}(?:\s*-\s*\d{2})?")
 
 
+_PAIRE_AU = re.compile(r"\d{1,2}\s?/\s?\d{1,2}\s?/\s?\d{4}\s*au\s*\d{1,2}\s?/\s?\d{1,2}\s?/\s?\d{4}")
+
+
 def annee_validite(lignes: list[str]) -> Valeur:
     """Année de la « Période de validité » d'une carte ou attestation de mutuelle."""
     norm = [_NAISSANCE_RANG_NSS.sub(" ", normaliser(l)) for l in lignes]
     zones = []
     for i, n in enumerate(norm):
-        if "validit" in n:   # à partir du mot, pas avant (« éditée le … Période de validité : »)
+        if "validit" in n:
+            # « 01/01/2027 au 31/12/2027 PÉRIODE DE VALIDITÉ » : la paire peut précéder le mot
+            paire = _PAIRE_AU.search(n)
+            if paire:
+                zones.append(paire.group(0))
+            # sinon à partir du mot, pas avant (« éditée le … Période de validité : »)
             zones.append(" ".join([n[n.index("validit"):], *norm[i + 1:i + 4]]))
     if not zones:
         zones = [n for n in norm if re.search(r"\bdu\b.*\bau\b", n)]
@@ -162,6 +170,15 @@ MOTS_EXCLUS = {
     "docteur", "dr", "ordonnance", "patient", "patiente", "madame", "monsieur",
     "mademoiselle", "mme", "mlle", "mr", "enfant", "bebe", "titulaire", "assuree",
     "adherent", "adherente", "numero",
+}
+
+
+# Mots d'en-tête des attestations : une suite de mots qui en contient un n'est pas un nom.
+MOTS_NON_NOM = {
+    "sante", "par", "droits", "droit", "soins", "ouverts", "service", "centre", "attestation",
+    "carte", "organisme", "professionnels", "professionnel", "concernes", "prise", "charge",
+    "cours", "validite", "periode", "mutuelle", "complementaire", "regime", "obligatoire",
+    "cedex", "avenue", "rue", "boulevard", "assurance", "maladie", "remboursement",
 }
 
 
@@ -409,6 +426,8 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
 
     def ajouter(mots):
         mots = [m for m in mots if len(m) >= 2]
+        if any(sans_accents(m).lower() in MOTS_NON_NOM for m in mots):   # « … SANTÉ … PAR LE TIERS PAYANT »
+            return
         if _candidat_nom(mots) and " ".join(mots) not in {" ".join(c) for c in candidats}:
             candidats.append(mots)
 
