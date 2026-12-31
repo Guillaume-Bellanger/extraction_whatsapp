@@ -321,7 +321,7 @@ def test_nom_d_usage_prefere_au_nom_de_naissance():
     lignes = ["Docteur ROUX Paul", "Créteil, le 28/12/2026",
               "Nom utilisé : MERCIER - Nom de naissance : LAMBERT - 1er prénom : SUZANNE - "
               "Liste Prénoms : SUZANNE MARIE Prénom utilisé : - Sexe : F"]
-    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER LAMBERT", "SUZANNE")   # les deux noms
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "SUZANNE")   # nom d'usage seul
 
 
 def test_agee_de_sans_civilite_lisible():
@@ -367,12 +367,12 @@ def test_mutuelle_en_tete_en_majuscules_et_periode_avant_le_mot():
     assert p.nom is None or "SANT" not in p.nom
 
 
-# --- femmes mariées : nom d'usage puis nom de naissance
+# --- femmes mariées : nom d'usage seul (choix de l'infirmière)
 
 def test_libelles_usage_et_naissance():
     lignes = ["Docteur ROUX Paul", "Créteil, le 28/12/2026",
               "Nom utilisé : MERCIER - Nom de naissance : LAMBERT - 1er prénom : SUZANNE"]
-    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER LAMBERT", "SUZANNE")
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "SUZANNE")
 
 
 def test_libelle_naissance_identique_pas_double():
@@ -380,14 +380,14 @@ def test_libelle_naissance_identique_pas_double():
     assert patient_ordonnance(lignes).nom == "GIRARD"
 
 
-def test_madame_x_nee_y():
+def test_madame_x_nee_y_garde_le_nom_d_usage():
     lignes = ["Docteur ROUX Paul", "Créteil, le 28/12/2026", "Madame MERCIER née LAMBERT Suzanne"]
-    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER LAMBERT", "Suzanne")
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
 
 
 def test_madame_y_epouse_x():
     lignes = ["Docteur ROUX Paul", "Madame LAMBERT épouse MERCIER Suzanne, née le 01/02/1950"]
-    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER LAMBERT", "Suzanne")
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
 
 
 def test_homme_ne_meme_nom_pas_double():
@@ -397,10 +397,10 @@ def test_homme_ne_meme_nom_pas_double():
 
 def test_logiciel_hospitalier_nom_de_naissance_different():
     lignes = ["CENTRE HOSPITALIER", "N° Pat Ext : MERCIER Suzanne Née LAMBERT 79 ans"]
-    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER LAMBERT", "Suzanne")
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
 
 
-def test_nom_de_fichier_avec_les_deux_noms():
-    from gestion_patients.nommage import nom_ordonnance
-    assert nom_ordonnance("MERCIER LAMBERT", "Suzanne", None, date(2026, 12, 28)) == \
-        "MERCIER-LAMBERT_SUZANNE_2026-12-28.pdf"
+def test_mme_x_prenom_nee_y_nom_d_usage_seul():
+    lignes = ["Dr Anne DUPRE Cabinet du Dr ROUX", "Créteil, le 28/12/2026", "Identification du patient",
+              "Mme MERCIER Suzanne, né(e) LAMBERT Suzanne, né(e) le 01/02/1950"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")

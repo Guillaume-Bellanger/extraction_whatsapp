@@ -20,8 +20,8 @@ Doublons :
 | Autre photo du même document | même nom proposé et texte très proche | à vérifier |
 | Deux documents différents, même patient, même jour | même nom, texte différent | classé avec le suffixe `_2` |
 
-Femmes mariées : quand le document donne le nom d'usage et le nom de naissance, le fichier
-porte **les deux**, d'usage puis de naissance : `MERCIER-LAMBERT_SUZANNE_2026-12-28.pdf`.
+Femmes mariées : le fichier porte le **nom d'usage** seul, même quand le nom de naissance est
+indiqué (« Madame MERCIER née LAMBERT Suzanne » → `MERCIER_SUZANNE_2026-12-28.pdf`).
 Date d'une ordonnance : la date imprimée par le médecin (« Ville, le … », « Le 28-12-2026 10.30 »).
 
 ## État du projet

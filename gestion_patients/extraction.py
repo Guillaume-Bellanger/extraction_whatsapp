@@ -10,7 +10,6 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from .nommage import normaliser_nom
 from .texte import normaliser, sans_accents
 
 # ---------------------------------------------------------------- dates
@@ -239,7 +238,6 @@ def _segment_patient(ligne: str) -> str:
 _M_SANS_POINT = re.compile(r"(?<![A-Za-zÀ-ÖØ-öø-ÿ])M\.?\s+(?=[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ'\-]+\b)")
 _LIBELLE_NOM = re.compile(r"\bnom(?:\s+(?:de naissance|d'usage|du patient|de famille|marital))?\s*:\s*", re.I)
 _LIBELLE_PRENOM = re.compile(r"\bpr[eé]noms?\s*:\s*", re.I)
-_LIBELLE_NOM_NAISSANCE = re.compile(r"\bnom\s+de\s+naissance\s*:\s*", re.I)
 _LIBELLE_NOM_USAGE = re.compile(r"\bnom\s+(?:d'usage|usuel|utilise|marital|d'epouse)\s*:\s*", re.I)
 # « NOM/Prénom : », « Nom et prénom : », « Prénom de naissance / Nom de naissance : »
 _LIBELLE_COMBINE = re.compile(r"\b(nom|pr[eé]noms?)(?:\s+de naissance)?\s*(?:/|-|&|\bet\b)?\s*"
@@ -265,18 +263,13 @@ _NEE_NOM = re.compile(rf"\s*,?\s*[nN][ée](?:e|\(e\)|·e)?\s+(?!le\b)({_MAJ})(?!
 _EPOUSE = re.compile(rf"^(\s*)({_MAJ})\s+(?:[ée]pouse|[ée]p\.)\s+({_MAJ})")
 
 
-def _cle_nom(mots) -> str:
-    return normaliser_nom(" ".join(mots) if isinstance(mots, list) else mots or "")
-
-
 def _ajouter_nom_naissance(p: Patient, texte_apres: str) -> None:
-    """Femmes mariées : le fichier porte les deux noms, d'usage puis de naissance.
-    « MERCIER née LAMBERT Suzanne » -> nom « MERCIER LAMBERT », prénom « Suzanne »."""
+    """Femmes mariées : le fichier porte le nom d'usage seul (choix de l'infirmière).
+    « MERCIER née LAMBERT Suzanne » -> nom « MERCIER » ; le prénom est pris après
+    le nom de naissance s'il manque."""
     m = _NEE_NOM.match(texte_apres)
     if not m or not p.nom:
         return
-    if normaliser_nom(m.group(1)) not in _cle_nom(p.nom).split("-"):
-        p.nom = f"{p.nom} {m.group(1)}"
     if not p.prenom and m.group(2):
         p.prenom = m.group(2)
 
@@ -294,16 +287,12 @@ def patient_par_libelles(lignes: list[str]) -> Patient | None:
             if mots:
                 prenom_dabord = m.group(1).lower().startswith("pr")
                 return separer_nom_prenom(_deux_groupes(mots[:4]), ordre_nom_dabord=not prenom_dabord)
-    nom_usage = nom_naissance = nom = prenom = None
+    nom_usage = nom = prenom = None
     for ligne in lignes:
         nom_usage = nom_usage or _apres_libelle(ligne, _LIBELLE_NOM_USAGE)
-        nom_naissance = nom_naissance or _apres_libelle(ligne, _LIBELLE_NOM_NAISSANCE)
         nom = nom or _apres_libelle(ligne, _LIBELLE_NOM)
         prenom = prenom or _apres_libelle(ligne, _LIBELLE_PRENOM)
-    if nom_usage and nom_naissance and _cle_nom(nom_naissance) != _cle_nom(nom_usage):
-        nom = nom_usage + nom_naissance            # les deux : nom d'usage puis de naissance
-    else:
-        nom = nom_usage or nom
+    nom = nom_usage or nom          # le nom d'usage (marital) passe avant le nom de naissance
     if not nom:
         return None
     if prenom is None and len(nom) >= 2:
@@ -358,7 +347,7 @@ def _candidats_civilite(lignes: list[str]):
             # « Dr M. DUPONT » : c'est le médecin ; « Cadre de santé : Mme X » : un soignant
             if re.search(r"\b(docteur|dr|pr)\b\.?\s*$", avant) or _ROLE_AVANT.search(avant.rstrip(" :")):
                 continue
-            reste = _EPOUSE.sub(r"\1\3 \2", ligne[fin:])   # « LAMBERT épouse MERCIER » -> « MERCIER LAMBERT »
+            reste = _EPOUSE.sub(r"\1\3", ligne[fin:])   # « LAMBERT épouse MERCIER » -> nom d'usage « MERCIER »
             mots = _deux_groupes(_mots(_segment_patient(reste))[:5])
             mots_reste = bool(mots)
             if not mots and suivante:      # nom écrit sur la ligne suivante
