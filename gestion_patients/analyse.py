@@ -74,12 +74,13 @@ def analyser(chemin: Path, moteur: MoteurOCR, patients_connus: set[str] | None =
     return r
 
 
-def _avec_repertoire(p: Patient, lignes: list[str], rep: Repertoire) -> Patient:
+def _avec_repertoire(p: Patient, lignes: list[str], rep: Repertoire, ordonnance: bool = False) -> Patient:
     """Confronte le patient lu aux patients déjà validés par l'infirmière.
 
     - patient lu et déjà connu : rien ne change (seul cas rangé sans vérification) ;
     - un seul patient connu présent dans le texte : il est proposé, écrit comme
-      elle l'a validé, mais à vérifier ;
+      elle l'a validé ; sûr pour une ordonnance (nom et prénom justes 101 fois sur 101
+      dans les bilans), à vérifier pour une mutuelle ;
     - patient jamais validé : proposé, mais à vérifier.
     """
     if p.nom and rep.contient(p.nom, p.prenom):
@@ -87,7 +88,7 @@ def _avec_repertoire(p: Patient, lignes: list[str], rep: Repertoire) -> Patient:
     trouves = rep.chercher(lignes)
     if len(trouves) == 1:
         nom, prenom = trouves[0]
-        return Patient(nom=nom, prenom=prenom, fiable=False,
+        return Patient(nom=nom, prenom=prenom, fiable=ordonnance,
                        raison="patient reconnu parmi ceux déjà validés", candidats=p.candidats)
     if p.nom and p.fiable:
         p.fiable, p.raison = False, "nouveau patient (jamais validé)"
@@ -121,7 +122,7 @@ def decider(r: Resultat, patients_connus: Repertoire | set[str] | None = None,
         v = annee_validite(r.lignes)
         r.annee = v.valeur
     if isinstance(patients_connus, Repertoire) and len(patients_connus):
-        p = _avec_repertoire(p, r.lignes, patients_connus)
+        p = _avec_repertoire(p, r.lignes, patients_connus, r.type == cl.ORDONNANCE)
     r.nom, r.prenom, r.civilite, r.candidats = p.nom, p.prenom, p.civilite, p.candidats
     for ok, raison in ((p.fiable, p.raison), (v.fiable, v.raison)):
         if not ok and raison:

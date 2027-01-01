@@ -422,7 +422,10 @@ def test_repertoire_reconnait_un_patient_sans_civilite():
     lignes = ["Docteur ROUX Paul", "Créteil, le 28/11/2026", "MERCIER Suzanne", "Pansement tous les jours"]
     r = analyser_texte(lignes, rep)
     assert r.nom_propose == "MERCIER_SUZANNE_2026-11-28.pdf"
-    assert r.statut == A_VERIFIER and "patient reconnu parmi ceux déjà validés" in r.raisons
+    assert r.statut == CLASSE and r.raisons == []          # ordonnance : patient reconnu = sûr
+    # sans mention d'ordonnance ni de soin : vérification malgré tout
+    r = analyser_texte(lignes[:3] + ["Compte rendu de consultation"], rep)
+    assert r.statut == A_VERIFIER
 
 
 def test_repertoire_patient_lu_et_connu_peut_etre_range_seul():

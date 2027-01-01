@@ -70,7 +70,10 @@ déplacés à chaque vérification.
 Chaque patient validé une fois (nom + prénom) est reconnu ensuite dans le texte des
 nouveaux documents, même sans « Madame » ni « Nom : ». Dès qu'elle valide un patient,
 ses autres documents en attente reçoivent la bonne proposition.
-Classement automatique : seulement pour un patient déjà validé, lu par les règles.
+Classement automatique : seulement pour un patient déjà validé, lu par les règles ou, pour une
+ordonnance, reconnu dans le texte (choix de l'infirmière : nom et prénom justes 101 fois sur
+101). Il faut aussi une date sûre et, pour une ordonnance, la mention « ordonnance »,
+« prescription » ou un soin infirmier.
 Bouton « Ranger d'un coup les N documents sûrs » (fenêtre de validation) : apparaît quand le
 bilan cumulé depuis la version 2027.01.01.2 compte au moins 50 documents vérifiés, 20 « sûrs »
 et aucune erreur parmi eux. Liste des documents rangés ainsi : Historique\ranges_sans_verification.txt.

@@ -468,7 +468,7 @@ def test_valider_repropose_les_autres_documents_du_patient(env):
     t.valider(premier["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))
     (second,) = journal.en_attente()
     assert (second["nom"], second["prenom"]) == ("DUBOIS", "PIERRE")
-    assert "patient reconnu parmi ceux déjà validés" in second["raisons"]
+    assert second["auto_possible"] and [d["id"] for d in t.documents_surs()] == [second["id"]]
 
 
 def test_reproposer_relit_les_documents_d_une_ancienne_version(env):
