@@ -39,6 +39,7 @@ ERREURS = {
     "date_fausse": "date de l'ordonnance fausse",
     "annee_absente": "année de validité non trouvée",
     "annee_fausse": "année de validité fausse",
+    "illisible": "illisible ou sans nom de patient (NON LISIBLE)",
 }
 
 
@@ -63,6 +64,10 @@ def comparer(propose: dict, type_: str, nom: str, prenom: str | None, civilite: 
 
     nom_p, prenom_p = _n(propose.get("nom")), _n(propose.get("prenom"))
     nom_f, prenom_f = _n(nom), _n(prenom)
+    if nom_f == "NON" and prenom_f == "LISIBLE":
+        # Illisible ou sans nom : rien à lire, ce n'est pas une erreur des règles…
+        # sauf si l'application avait proposé un nom avec assurance (compté en automatique).
+        return {"exact": False, "erreurs": erreurs + ["illisible"]}
     if nom_p and prenom_p and nom_p == prenom_f and prenom_p == nom_f and nom_p != nom_f:
         erreurs.append("inverse")
     else:
@@ -98,7 +103,8 @@ def _pct(a: int, b: int) -> str:
 
 def statistiques(corrections: list[dict], version: str = __version__) -> dict:
     lot = [c for c in corrections if c["version"] == version]
-    docs = [c for c in lot if c["type_final"] in (cl.ORDONNANCE, cl.MUTUELLE)]
+    tous = [c for c in lot if c["type_final"] in (cl.ORDONNANCE, cl.MUTUELLE)]
+    docs = [c for c in tous if "illisible" not in c["erreurs"]]
     auto = [c for c in lot if c["auto_possible"]]
     # Une erreur « en automatique » : document rangé seul avec un mauvais nom,
     # ou photo rangée alors que ce n'était pas un document (ni un doublon).
@@ -109,6 +115,7 @@ def statistiques(corrections: list[dict], version: str = __version__) -> dict:
         "total": len(lot),
         "anciennes_versions": len(corrections) - len(lot),
         "documents": docs,
+        "illisibles": [c for c in tous if "illisible" in c["erreurs"]],
         "rejetes": [c for c in lot if c["type_final"] == "rejete"],
         "doublons": [c for c in lot if c["type_final"] == "doublon"],
         "auto": auto,
@@ -144,9 +151,12 @@ def bilan_texte(corrections: list[dict], version: str = __version__) -> str:
         l.append("Aucun document vérifié depuis la dernière mise à jour.")
         return "\n".join(l)
 
-    l.append(f"Vérifiés : {s['total']} — ordonnances {sum(c['type_final'] == cl.ORDONNANCE for c in docs)}, "
-             f"mutuelles {sum(c['type_final'] == cl.MUTUELLE for c in docs)}, "
+    tous = docs + s["illisibles"]
+    l.append(f"Vérifiés : {s['total']} — ordonnances {sum(c['type_final'] == cl.ORDONNANCE for c in tous)}, "
+             f"mutuelles {sum(c['type_final'] == cl.MUTUELLE for c in tous)}, "
              f"pas des documents {len(s['rejetes'])}, doublons {len(s['doublons'])}")
+    if s["illisibles"]:
+        l.append(f"Illisibles ou sans nom (NON LISIBLE) : {len(s['illisibles'])} — non comptés ci-dessous")
     l.append(f"Nom de fichier proposé exact, sans retouche : {_pct(sum(c['exact'] for c in docs), len(docs))}")
     for t, titre in ((cl.ORDONNANCE, "  ordonnances"), (cl.MUTUELLE, "  mutuelles")):
         lot = [c for c in docs if c["type_final"] == t]

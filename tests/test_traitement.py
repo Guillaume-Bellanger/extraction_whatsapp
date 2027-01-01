@@ -488,3 +488,17 @@ def test_structures_mettent_en_tete_les_erreurs_en_automatique():
             dict(base, auto_possible=True, erreurs=["nom_faux"], squelette='["B"]')]
     texte = structures_texte(corr, "v")
     assert texte.index("AURAIT ÉTÉ RANGÉ SEUL") < texte.index("nom non trouvé")
+
+
+def test_non_lisible_compte_a_part_et_pas_dans_le_repertoire():
+    from gestion_patients.repertoire import Repertoire
+    from gestion_patients.suivi import bilan_texte, comparer
+    propose = {"type": "ordonnance", "nom": "DUPONT", "prenom": "Marie", "date": "2026-11-27"}
+    c = comparer(propose, "ordonnance", "NON", "LISIBLE", None, date(2026, 11, 27), None)
+    assert c["erreurs"] == ["illisible"]
+    corr = [dict(version="v", le="2027-01-01", type_propose="ordonnance", type_final="ordonnance",
+                 auto_possible=False, exact=False, erreurs=["illisible"], motifs=[],
+                 doublon_signale=False, squelette=None)]
+    texte = bilan_texte(corr, "v")
+    assert "Illisibles ou sans nom (NON LISIBLE) : 1" in texte and "exact, sans retouche : 0/0" in texte
+    assert len(Repertoire([("NON", "LISIBLE")])) == 0

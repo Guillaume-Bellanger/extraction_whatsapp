@@ -17,6 +17,11 @@ _NOM_FINAL = re.compile(r"^(?P<nom>[^_]+)_(?P<second>[^_]+)_\d{4}(?:-\d{2}-\d{2}
 CIVILITES = {"MME", "M", "INCONNU"}
 
 
+def est_illisible(nom: str | None, prenom: str | None) -> bool:
+    """Convention de l'infirmière : « NON LISIBLE » = illisible ou pas de nom de patient."""
+    return normaliser_nom(nom or "") == "NON" and normaliser_nom(prenom or "") == "LISIBLE"
+
+
 def _cle(texte: str) -> str:
     return f"-{normaliser_nom(texte)}-"
 
@@ -41,7 +46,7 @@ class Repertoire:
     def ajouter(self, nom: str | None, prenom: str | None) -> None:
         nom, prenom = normaliser_nom(nom or ""), normaliser_nom(prenom or "")
         # Sans prénom (MME / M), un nom seul ne suffit pas à reconnaître quelqu'un.
-        if len(nom) >= 3 and len(prenom) >= 2 and prenom not in CIVILITES:
+        if len(nom) >= 3 and len(prenom) >= 2 and prenom not in CIVILITES and not est_illisible(nom, prenom):
             self.paires.add((nom, prenom))
 
     def __len__(self) -> int:
