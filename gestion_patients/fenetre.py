@@ -53,6 +53,89 @@ def ouvrir_fichier(chemin: Path) -> None:
         webbrowser.open(chemin.as_uri())
 
 
+class Visionneuse(tk.Toplevel):
+    """Document en grand, dans l'application (pas d'application Windows qui s'ouvrirait
+    derrière la fenêtre de validation). Molette : zoom · glisser : déplacer ·
+    R : pivoter · Échap : fermer."""
+
+    def __init__(self, maitre: tk.Misc, chemin: Path):
+        from .ocr import charger_pages
+
+        super().__init__(maitre)
+        self.title("Document en grand — molette : zoom, glisser : déplacer, Échap : fermer")
+        self.pages = charger_pages(chemin)
+        self.page, self.zoom, self.rotation = 0, None, 0
+        self._photo = None
+        largeur, hauteur = self.winfo_screenwidth(), self.winfo_screenheight()
+        self.geometry(f"{int(largeur * 0.9)}x{int(hauteur * 0.9)}+{int(largeur * 0.05)}+{int(hauteur * 0.03)}")
+        try:
+            self.state("zoomed")            # Windows : plein écran avec barre de titre
+        except tk.TclError:
+            pass
+
+        barre = ttk.Frame(self, padding=6)
+        barre.pack(fill="x")
+        for texte, action in (("Zoom +", lambda: self.zoomer(1.25)), ("Zoom −", lambda: self.zoomer(0.8)),
+                              ("Ajuster à l'écran", self.ajuster), ("Pivoter ↻", self.pivoter)):
+            ttk.Button(barre, text=texte, command=action).pack(side="left", padx=(0, 8))
+        if len(self.pages) > 1:
+            ttk.Button(barre, text="◀ Page", command=lambda: self.changer_page(-1)).pack(side="left", padx=(16, 4))
+            self.l_page = ttk.Label(barre)
+            self.l_page.pack(side="left")
+            ttk.Button(barre, text="Page ▶", command=lambda: self.changer_page(1)).pack(side="left", padx=4)
+        ttk.Button(barre, text="Fermer (Échap)", command=self.destroy).pack(side="right")
+
+        self.canevas = tk.Canvas(self, background="#3a3a3a", highlightthickness=0)
+        self.canevas.pack(fill="both", expand=True)
+        self.canevas.bind("<ButtonPress-1>", lambda e: self.canevas.scan_mark(e.x, e.y))
+        self.canevas.bind("<B1-Motion>", lambda e: self.canevas.scan_dragto(e.x, e.y, gain=1))
+        self.canevas.bind("<MouseWheel>", lambda e: self.zoomer(1.2 if e.delta > 0 else 1 / 1.2))
+        self.canevas.bind("<Button-4>", lambda e: self.zoomer(1.2))      # Linux
+        self.canevas.bind("<Button-5>", lambda e: self.zoomer(1 / 1.2))
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<r>", lambda e: self.pivoter())
+        self.transient(maitre)
+        self.lift()
+        self.focus_force()
+        self.after(50, self.ajuster)
+
+    def image(self) -> Image.Image:
+        img = self.pages[self.page]
+        return img.rotate(-self.rotation, expand=True) if self.rotation else img
+
+    def ajuster(self) -> None:
+        self.update_idletasks()
+        img = self.image()
+        l, h = max(self.canevas.winfo_width(), 200), max(self.canevas.winfo_height(), 200)
+        self.zoom = min(l / img.width, h / img.height)
+        self.dessiner()
+
+    def zoomer(self, facteur: float) -> None:
+        img = self.image()
+        # au plus 6000 pixels de large : au-delà, l'affichage devient lent
+        self.zoom = max(0.05, min((self.zoom or 1) * facteur, 6000 / img.width, 6000 / img.height))
+        self.dessiner()
+
+    def pivoter(self) -> None:
+        self.rotation = (self.rotation + 90) % 360
+        self.ajuster()
+
+    def changer_page(self, sens: int) -> None:
+        self.page = (self.page + sens) % len(self.pages)
+        self.ajuster()
+
+    def dessiner(self) -> None:
+        img = self.image()
+        taille = (max(1, int(img.width * self.zoom)), max(1, int(img.height * self.zoom)))
+        self._photo = ImageTk.PhotoImage(img.resize(taille, Image.BILINEAR))
+        self.canevas.delete("all")
+        l, h = self.canevas.winfo_width(), self.canevas.winfo_height()
+        self.canevas.create_image(max(l // 2, taille[0] // 2), max(h // 2, taille[1] // 2), image=self._photo)
+        self.canevas.configure(scrollregion=(0, 0, max(l, taille[0]), max(h, taille[1])))
+        if len(self.pages) > 1:
+            self.l_page.configure(text=f"{self.page + 1} / {len(self.pages)}")
+
+
 def image_apercu(doc: dict) -> Image.Image | None:
     """Aperçu depuis l'original (meilleure qualité), sinon depuis le PDF."""
     from .ocr import charger_pages
@@ -118,7 +201,9 @@ class FenetreValidation(tk.Toplevel):
         gauche.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
         self.l_image = ttk.Label(gauche, anchor="center", relief="solid", borderwidth=1)
         self.l_image.pack(fill="both", expand=True)
-        ttk.Button(gauche, text="Ouvrir en grand", command=self.ouvrir_grand).pack(pady=(8, 0))
+        self.l_image.configure(cursor="hand2")
+        self.l_image.bind("<Button-1>", lambda e: self.ouvrir_grand())      # clic sur l'aperçu
+        ttk.Button(gauche, text="Ouvrir en grand (ou clic sur l'image)", command=self.ouvrir_grand).pack(pady=(8, 0))
 
         d = ttk.Frame(cadre)
         d.grid(row=0, column=1, sticky="nsew")
@@ -304,7 +389,14 @@ class FenetreValidation(tk.Toplevel):
 
     def ouvrir_grand(self) -> None:
         d = self.doc()
-        ouvrir_fichier(Path(d["original"] or d["pdf"]))
+        for f in (d.get("original"), d.get("pdf")):
+            if f and Path(f).exists():
+                try:
+                    Visionneuse(self, Path(f))
+                    return
+                except Exception:
+                    continue
+        messagebox.showwarning("Ouvrir en grand", "Le fichier de ce document est introuvable.", parent=self)
 
     def fermer(self) -> None:
         self.destroy()
