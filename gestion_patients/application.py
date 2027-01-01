@@ -250,7 +250,24 @@ def main() -> int:
                     help="relit les documents déjà validés avec les règles actuelles ; bilan anonyme dans FICHIER")
     ap.add_argument("--traiter-depuis", metavar="AAAA-MM-JJ",
                     help="change la date à partir de laquelle les fichiers reçus sont traités, puis s'arrête")
+    ap.add_argument("--mettre-de-cote", metavar="AAAA-MM-JJ",
+                    help="range sans vérification, par année, les documents en attente reçus avant cette date")
     a = ap.parse_args()
+
+    if a.mettre_de_cote:
+        from datetime import date as _date
+        avant = _date.fromisoformat(a.mettre_de_cote)
+        emp, reglages = charger(a.racine)
+        configurer_journal_texte(emp.historique)
+        journal = Journal(emp.base)
+        try:
+            compte = Traitement(emp, reglages, journal).mettre_de_cote(avant)
+        finally:
+            journal.fermer()
+        for annee, n in sorted(compte.items()):
+            print(f"  {annee} : {n} document(s)")
+        print(f"Total : {sum(compte.values())} document(s) dans {emp.non_trie}")
+        return 0
 
     if a.traiter_depuis:
         import json

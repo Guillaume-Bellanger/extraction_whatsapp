@@ -531,3 +531,20 @@ def test_avis_rangement_cumule_depuis_le_palier():
             + [dict(base, version="2027.01.01.4", auto_possible=False)] * 40)
     assert avis_rangement(corr)[0]
     assert not avis_rangement(corr + [dict(base, version="2027.01.01.4", auto_possible=True, exact=False)])[0]
+
+
+def test_mettre_de_cote_par_annee(env):
+    emp, reglages, journal, t, recevoir = env
+    reglages.traiter_depuis = "2024-01-01"
+    recevoir("IMG-20250310-WA0001.jpg", ORDO, 1)
+    recevoir("IMG-20261127-WA0002.jpg", ORDO, 2, (640, 820))
+    t.passe()
+    assert len(journal.en_attente()) == 2
+    compte = t.mettre_de_cote(date(2026, 1, 1))
+    assert compte == {2025: 1}
+    (reste,) = journal.en_attente()
+    assert "20261127" in reste["original"]
+    ranges = fichiers(emp.non_trie)
+    assert len(ranges) == 1 and "(non vérifié)" in ranges[0]
+    assert list((emp.non_trie / "2025").iterdir())[0].name == "Ordonnances"
+    assert fichiers(emp.originaux) == ["IMG-20250310-WA0001.jpg", "IMG-20261127-WA0002.jpg"]   # rien supprimé

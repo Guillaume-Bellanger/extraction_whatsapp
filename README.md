@@ -34,6 +34,14 @@ rangées directement. Plusieurs heures possibles : laisser le PC allumé et bran
 Avancement : menu de l'icône, ligne « Lecture en cours : N / total ».
 Les fichiers déjà traités (journal) ne sont jamais relus.
 
+### Mettre de côté les documents anciens
+
+Double-clic sur `C:\GestionPatients\Application\mettre_de_cote.bat`, puis taper une date
+(ex. `2026-01-01`). Les documents **en attente** reçus avant cette date quittent la fenêtre de
+validation et sont rangés, sans vérification, dans
+`Documents\Historique non trié\AAAA\` (`Ordonnances`, `Mutuelles`, `Autres`) sous le nom proposé
+suivi de « (non vérifié) » (nom d'origine si la proposition est incomplète). Rien n'est supprimé.
+
 ## Patients déjà validés
 
 Chaque patient validé une fois (nom + prénom) est reconnu ensuite dans le texte des

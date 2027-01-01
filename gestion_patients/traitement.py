@@ -352,6 +352,43 @@ class Traitement:
             log.info("Documents sûrs rangés d'un coup : %d", len(ranges))
         return ranges
 
+    # ---------------------------------------------------------------- mise de côté
+
+    def date_document(self, d: dict) -> date:
+        """Date de réception WhatsApp du document en attente."""
+        for chemin in (d.get("original"), d.get("pdf")):
+            if chemin and Path(chemin).exists():
+                return date_reception(Path(chemin))
+        return datetime.fromisoformat(d["recu_le"]).date()
+
+    def mettre_de_cote(self, avant: date) -> dict[int, int]:
+        """Retire de la validation les documents reçus avant `avant` et les range,
+        sans vérification, dans Documents/Historique non trié/AAAA/(Ordonnances|Mutuelles|Autres).
+        Nom proposé suivi de « (non vérifié) » quand il est complet, nom d'origine sinon.
+        Rien n'est supprimé. Renvoie le nombre de documents par année."""
+        compte: dict[int, int] = {}
+        with self.verrou:
+            for d in self.documents_en_attente():
+                recu = self.date_document(d)
+                if recu >= avant:
+                    continue
+                sous = {cl.ORDONNANCE: "Ordonnances", cl.MUTUELLE: "Mutuelles"}.get(d.get("type"), "Autres")
+                dossier = self.emp.non_trie / str(recu.year) / sous
+                source = Path(d["pdf"])
+                try:
+                    nom = self.nom_fichier(d["type"], d["nom"], d["prenom"], d["civilite"],
+                                           date.fromisoformat(d["date"]) if d.get("date") else None,
+                                           d.get("annee"))
+                    nom = nom[:-4] + " (non vérifié)" + source.suffix.lower()
+                except (ValueError, TypeError):
+                    nom = f"{recu:%Y-%m-%d} {source.name}"
+                final = deplacer_sans_ecraser(source, dossier, nom)
+                self.journal.mettre_a_jour(d["empreinte"], statut="de_cote", fichier=str(final))
+                self.journal.retirer_attente(d["id"])
+                compte[recu.year] = compte.get(recu.year, 0) + 1
+        log.info("Mis de côté sans vérification : %s", compte)
+        return compte
+
     # ---------------------------------------------------------------- nouvelles propositions
 
     def reproposer(self, arret: threading.Event | None = None, relire: bool = True,

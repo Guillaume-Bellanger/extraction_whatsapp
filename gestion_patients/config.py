@@ -51,6 +51,7 @@ class Emplacements:
     a_verifier: Path = field(init=False)
     originaux: Path = field(init=False)
     historique: Path = field(init=False)
+    non_trie: Path = field(init=False)
 
     def __post_init__(self):
         r = self.racine
@@ -60,6 +61,7 @@ class Emplacements:
         self.a_verifier = r / "Documents" / "A_VERIFIER"
         self.originaux = r / "Documents" / "Originaux"
         self.historique = r / "Historique"
+        self.non_trie = r / "Documents" / "Historique non trié"
 
     @property
     def base(self) -> Path:
