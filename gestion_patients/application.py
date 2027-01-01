@@ -250,23 +250,24 @@ def main() -> int:
                     help="relit les documents déjà validés avec les règles actuelles ; bilan anonyme dans FICHIER")
     ap.add_argument("--traiter-depuis", metavar="AAAA-MM-JJ",
                     help="change la date à partir de laquelle les fichiers reçus sont traités, puis s'arrête")
-    ap.add_argument("--mettre-de-cote", metavar="AAAA-MM-JJ",
-                    help="range sans vérification, par année, les documents en attente reçus avant cette date")
+    ap.add_argument("--classer-sans-validation", "--mettre-de-cote", action="store_true",
+                    help="range, sans vérification et par année, TOUS les documents en attente")
     a = ap.parse_args()
 
-    if a.mettre_de_cote:
-        from datetime import date as _date
-        avant = _date.fromisoformat(a.mettre_de_cote)
+    if a.classer_sans_validation:
         emp, reglages = charger(a.racine)
         configurer_journal_texte(emp.historique)
         journal = Journal(emp.base)
         try:
-            compte = Traitement(emp, reglages, journal).mettre_de_cote(avant)
+            t = Traitement(emp, reglages, journal)
+            compte = t.classer_sans_validation()
+            t.ranger_par_annee()
         finally:
             journal.fermer()
-        for annee, n in sorted(compte.items()):
-            print(f"  {annee} : {n} document(s)")
-        print(f"Total : {sum(compte.values())} document(s) dans {emp.non_trie}")
+        print(f"  Ordonnances : {compte['ordonnances']}")
+        print(f"  Mutuelles   : {compte['mutuelles']}")
+        print(f"  dont à renommer (nom ou date non lus) : {compte['a_renommer']}")
+        print(f"  Type inconnu (Documents\\Historique non trié) : {compte['non_tries']}")
         return 0
 
     if a.traiter_depuis:

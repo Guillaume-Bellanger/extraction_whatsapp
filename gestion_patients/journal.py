@@ -134,7 +134,14 @@ class Journal:
     def documents(self) -> list[sqlite3.Row]:
         """Documents retenus (en attente ou classés), pour la recherche de doublons."""
         return self.db.execute(
-            "SELECT * FROM fichiers WHERE statut IN ('attente', 'classe')").fetchall()
+            "SELECT * FROM fichiers WHERE statut IN ('attente', 'classe', 'classe_non_verifie')").fetchall()
+
+    @_protege
+    def changer_chemin(self, ancien: str, nouveau: str) -> None:
+        """Un fichier classé a été déplacé (rangement par année)."""
+        self.db.execute("UPDATE fichiers SET fichier = ? WHERE fichier = ?", (nouveau, ancien))
+        self.db.execute("UPDATE attente SET doublon_de = ? WHERE doublon_de = ?", (nouveau, ancien))
+        self.db.commit()
 
     # -------------------------------------------------------------- attente
 

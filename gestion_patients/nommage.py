@@ -39,3 +39,12 @@ def chemin_libre(dossier: Path, nom_fichier: str) -> Path:
         cible = dossier / f"{base}_{n}{ext}"
         n += 1
     return cible
+
+
+_ANNEE_NOM = re.compile(r"_(20\d{2})(?:-\d{2}-\d{2})?(?=[ _.(]|$)")
+
+
+def annee_du_nom(nom_fichier: str) -> int | None:
+    """Année d'un nom classé : NOM_PRENOM_2026-11-27 → 2026, NOM_PRENOM_2027 → 2027."""
+    trouve = _ANNEE_NOM.findall(Path(nom_fichier).stem)
+    return int(trouve[-1]) if trouve else None

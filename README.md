@@ -34,13 +34,20 @@ rangées directement. Plusieurs heures possibles : laisser le PC allumé et bran
 Avancement : menu de l'icône, ligne « Lecture en cours : N / total ».
 Les fichiers déjà traités (journal) ne sont jamais relus.
 
-### Mettre de côté les documents anciens
+### Tout ranger sans validation
 
-Double-clic sur `C:\GestionPatients\Application\mettre_de_cote.bat`, puis taper une date
-(ex. `2026-01-01`). Les documents **en attente** reçus avant cette date quittent la fenêtre de
-validation et sont rangés, sans vérification, dans
-`Documents\Historique non trié\AAAA\` (`Ordonnances`, `Mutuelles`, `Autres`) sous le nom proposé
-suivi de « (non vérifié) » (nom d'origine si la proposition est incomplète). Rien n'est supprimé.
+Double-clic sur `C:\GestionPatients\Application\classer_sans_validation.bat` : **tous** les
+documents encore en attente sont rangés d'un coup, sans vérification, dans
+`Documents\Ordonnances\AAAA\` ou `Documents\Mutuelles\AAAA\`, sous le nom proposé suivi de
+« (non vérifié) ». Nom ou date non lus : `A_RENOMMER_<date de réception>`. Type inconnu :
+`Documents\Historique non trié\AAAA\`. Rien n'est supprimé. Ces documents ne servent pas de
+référence pour reconnaître les patients ; les documents reçus ensuite passent par la validation.
+
+## Rangement par année
+
+Ordonnances et mutuelles sont rangées dans un sous-dossier par année (année de l'ordonnance,
+année de validité de la mutuelle). Les fichiers posés directement dans `Ordonnances` ou
+`Mutuelles` (anciens classements, dépôts à la main) y sont déplacés à chaque vérification.
 
 ## Patients déjà validés
 

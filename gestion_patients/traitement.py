@@ -34,7 +34,7 @@ from .anonymisation import squelette
 from .config import Emplacements, Reglages
 from .doublons import SEUIL_CONTENU, SEUIL_VISUEL, SEUIL_VISUEL_TEXTE, distance
 from .journal import Journal, signature, similarite_signatures
-from .nommage import chemin_libre, nom_mutuelle, nom_ordonnance
+from .nommage import annee_du_nom, chemin_libre, nom_mutuelle, nom_ordonnance
 from .pdf import deplacer_sans_ecraser, vers_pdf
 from .repertoire import Repertoire
 from .suivi import comparer, motif_anonyme
@@ -97,6 +97,10 @@ class Traitement:
         `au_fil(statut)` est appelé après chaque fichier : une reprise d'historique
         peut durer des heures, les documents à valider arrivent au fur et à mesure."""
         bilan = Bilan()
+        try:
+            self.ranger_par_annee()
+        except Exception:
+            log.exception("Rangement par année impossible")
         fichiers = self.fichiers_a_traiter()
         self.progression = (0, len(fichiers))
         for n, chemin in enumerate(fichiers, 1):
@@ -253,7 +257,7 @@ class Traitement:
 
     def _classer_directement(self, chemin: Path, r, emp_fichier: str, sig) -> str:
         self._archiver_original(chemin)
-        dossier = self.emp.ordonnances if r.type == cl.ORDONNANCE else self.emp.mutuelles
+        dossier = self.dossier_final(r.type, r.nom_propose)
         temp = chemin_libre(self.emp.a_verifier, f"en_cours_{datetime.now():%Y%m%d-%H%M%S}.pdf")
         vers_pdf(chemin, temp)
         final = deplacer_sans_ecraser(temp, dossier, r.nom_propose)
@@ -306,7 +310,7 @@ class Traitement:
         with self.verrou:
             doc = next(d for d in self.journal.en_attente() if d["id"] == id_)
             nom_final = self.nom_fichier(type_, nom, prenom, civilite, date_, annee)
-            dossier = self.emp.ordonnances if type_ == cl.ORDONNANCE else self.emp.mutuelles
+            dossier = self.dossier_final(type_, nom_final)
             source = Path(doc["pdf"])
             if source.suffix.lower() != ".pdf":
                 nom_final = nom_final[:-4] + source.suffix.lower()
@@ -352,7 +356,34 @@ class Traitement:
             log.info("Documents sûrs rangés d'un coup : %d", len(ranges))
         return ranges
 
-    # ---------------------------------------------------------------- mise de côté
+    # ---------------------------------------------------------------- rangement par année
+
+    def dossier_final(self, type_: str, nom_fichier: str, annee_defaut: int | None = None) -> Path:
+        """Documents/Ordonnances/AAAA ou Documents/Mutuelles/AAAA (année du nom de fichier)."""
+        base = self.emp.ordonnances if type_ == cl.ORDONNANCE else self.emp.mutuelles
+        annee = annee_du_nom(nom_fichier) or annee_defaut or date.today().year
+        return base / str(annee)
+
+    def ranger_par_annee(self) -> int:
+        """Déplace dans le sous-dossier de leur année les fichiers posés directement dans
+        Ordonnances ou Mutuelles (anciens classements, ou déposés à la main). Sans risque à répéter."""
+        n = 0
+        with self.verrou:
+            for base in (self.emp.ordonnances, self.emp.mutuelles):
+                if not base.exists():
+                    continue
+                for f in [f for f in base.iterdir() if f.is_file() and not f.name.startswith((".", "~"))]:
+                    annee = annee_du_nom(f.name) or datetime.fromtimestamp(f.stat().st_mtime).year
+                    try:
+                        final = deplacer_sans_ecraser(f, base / str(annee), f.name)
+                    except OSError as e:     # fichier ouvert dans un autre logiciel : on réessaiera
+                        log.warning("Rangement par année impossible pour un fichier : %s", e)
+                        continue
+                    self.journal.changer_chemin(str(f), str(final))
+                    n += 1
+        if n:
+            log.info("Fichiers rangés par année : %d", n)
+        return n
 
     def date_document(self, d: dict) -> date:
         """Date de réception WhatsApp du document en attente."""
@@ -361,32 +392,38 @@ class Traitement:
                 return date_reception(Path(chemin))
         return datetime.fromisoformat(d["recu_le"]).date()
 
-    def mettre_de_cote(self, avant: date) -> dict[int, int]:
-        """Retire de la validation les documents reçus avant `avant` et les range,
-        sans vérification, dans Documents/Historique non trié/AAAA/(Ordonnances|Mutuelles|Autres).
-        Nom proposé suivi de « (non vérifié) » quand il est complet, nom d'origine sinon.
-        Rien n'est supprimé. Renvoie le nombre de documents par année."""
-        compte: dict[int, int] = {}
+    def classer_sans_validation(self) -> dict[str, int]:
+        """Range d'un coup TOUS les documents en attente, sans les faire vérifier, dans
+        Ordonnances/AAAA ou Mutuelles/AAAA sous le nom proposé suivi de « (non vérifié) ».
+        Proposition incomplète : « A_RENOMMER_<date de réception> ». Type inconnu :
+        Documents/Historique non trié/AAAA. Rien n'est supprimé.
+        Ces documents ne servent pas de référence (patients déjà validés)."""
+        compte = {"ordonnances": 0, "mutuelles": 0, "a_renommer": 0, "non_tries": 0}
         with self.verrou:
             for d in self.documents_en_attente():
                 recu = self.date_document(d)
-                if recu >= avant:
-                    continue
-                sous = {cl.ORDONNANCE: "Ordonnances", cl.MUTUELLE: "Mutuelles"}.get(d.get("type"), "Autres")
-                dossier = self.emp.non_trie / str(recu.year) / sous
                 source = Path(d["pdf"])
-                try:
-                    nom = self.nom_fichier(d["type"], d["nom"], d["prenom"], d["civilite"],
-                                           date.fromisoformat(d["date"]) if d.get("date") else None,
-                                           d.get("annee"))
-                    nom = nom[:-4] + " (non vérifié)" + source.suffix.lower()
-                except (ValueError, TypeError):
+                type_ = d.get("type")
+                if type_ in (cl.ORDONNANCE, cl.MUTUELLE):
+                    try:
+                        nom = self.nom_fichier(type_, d["nom"], d["prenom"], d["civilite"],
+                                               date.fromisoformat(d["date"]) if d.get("date") else None,
+                                               d.get("annee"))
+                        nom = nom[:-4] + " (non vérifié)" + source.suffix.lower()
+                    except (ValueError, TypeError):
+                        nom = f"A_RENOMMER_{recu:%Y-%m-%d}{source.suffix.lower()}"
+                        compte["a_renommer"] += 1
+                    dossier = self.dossier_final(type_, nom, recu.year)
+                    compte["ordonnances" if type_ == cl.ORDONNANCE else "mutuelles"] += 1
+                else:
                     nom = f"{recu:%Y-%m-%d} {source.name}"
+                    dossier = self.emp.non_trie / str(recu.year)
+                    compte["non_tries"] += 1
                 final = deplacer_sans_ecraser(source, dossier, nom)
-                self.journal.mettre_a_jour(d["empreinte"], statut="de_cote", fichier=str(final))
+                self.journal.mettre_a_jour(d["empreinte"], statut="classe_non_verifie", type=type_,
+                                           fichier=str(final), nom_propose=final.name)
                 self.journal.retirer_attente(d["id"])
-                compte[recu.year] = compte.get(recu.year, 0) + 1
-        log.info("Mis de côté sans vérification : %s", compte)
+        log.info("Classés sans validation : %s", compte)
         return compte
 
     # ---------------------------------------------------------------- nouvelles propositions

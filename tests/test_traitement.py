@@ -81,7 +81,7 @@ def test_ordonnance_mise_en_attente_puis_validee(env):
     assert Path(doc["pdf"]).exists() and Path(doc["pdf"]).suffix == ".pdf"
 
     final = t.valider(doc["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))
-    assert final == emp.ordonnances / "DUBOIS_PIERRE_2026-11-27.pdf"
+    assert final == emp.ordonnances / "2026" / "DUBOIS_PIERRE_2026-11-27.pdf"
     assert final.read_bytes().startswith(b"%PDF")
     assert journal.en_attente() == [] and fichiers(emp.a_verifier) == []
     assert "dubois pierre" in journal.patients()
@@ -533,18 +533,39 @@ def test_avis_rangement_cumule_depuis_le_palier():
     assert not avis_rangement(corr + [dict(base, version="2027.01.01.4", auto_possible=True, exact=False)])[0]
 
 
-def test_mettre_de_cote_par_annee(env):
+def test_classer_sans_validation_par_annee(env):
     emp, reglages, journal, t, recevoir = env
     reglages.traiter_depuis = "2024-01-01"
     recevoir("IMG-20250310-WA0001.jpg", ORDO, 1)
-    recevoir("IMG-20261127-WA0002.jpg", ORDO, 2, (640, 820))
+    recevoir("IMG-20261127-WA0002.jpg", ["Bonjour", "a demain"], 2, (640, 820))
     t.passe()
-    assert len(journal.en_attente()) == 2
-    compte = t.mettre_de_cote(date(2026, 1, 1))
-    assert compte == {2025: 1}
-    (reste,) = journal.en_attente()
-    assert "20261127" in reste["original"]
-    ranges = fichiers(emp.non_trie)
-    assert len(ranges) == 1 and "(non vérifié)" in ranges[0]
-    assert list((emp.non_trie / "2025").iterdir())[0].name == "Ordonnances"
-    assert fichiers(emp.originaux) == ["IMG-20250310-WA0001.jpg", "IMG-20261127-WA0002.jpg"]   # rien supprimé
+    n = len(journal.en_attente())
+    compte = t.classer_sans_validation()
+    assert journal.en_attente() == []
+    assert sum(compte[k] for k in ("ordonnances", "mutuelles", "non_tries")) == n
+    (ordo,) = [p for p in emp.ordonnances.rglob("*") if p.is_file()]
+    assert ordo.parent == emp.ordonnances / "2026" and ordo.name.endswith("(non vérifié).pdf")
+    assert "dubois pierre" not in journal.patients()         # pas une référence
+    from gestion_patients.repertoire import Repertoire
+    assert not Repertoire.depuis_journal(journal).contient("DUBOIS", "Pierre")
+
+
+def test_validation_et_anciens_fichiers_ranges_par_annee(env):
+    emp, _, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    final = t.valider(doc["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2025, 11, 27))
+    assert final == emp.ordonnances / "2025" / "DUBOIS_PIERRE_2025-11-27.pdf"
+    ancien = emp.mutuelles / "MARTIN_MARIE_2026.pdf"
+    ancien.write_bytes(b"%PDF")
+    assert t.ranger_par_annee() == 1 and (emp.mutuelles / "2026" / "MARTIN_MARIE_2026.pdf").exists()
+    assert t.ranger_par_annee() == 0
+
+
+def test_annee_du_nom():
+    from gestion_patients.nommage import annee_du_nom
+    assert annee_du_nom("DUPONT_MARIE_2026-11-27.pdf") == 2026
+    assert annee_du_nom("DUPONT_MARIE_2027_2.pdf") == 2027
+    assert annee_du_nom("DUPONT_MARIE_2027 (non vérifié).pdf") == 2027
+    assert annee_du_nom("scan.pdf") is None
