@@ -40,6 +40,9 @@ Chaque patient validé une fois (nom + prénom) est reconnu ensuite dans le text
 nouveaux documents, même sans « Madame » ni « Nom : ». Dès qu'elle valide un patient,
 ses autres documents en attente reçoivent la bonne proposition.
 Classement automatique : seulement pour un patient déjà validé, lu par les règles.
+Bouton « Ranger d'un coup les N documents sûrs » (fenêtre de validation) : apparaît quand le
+bilan cumulé depuis la version 2027.01.01.2 compte au moins 50 documents vérifiés, 20 « sûrs »
+et aucune erreur parmi eux. Liste des documents rangés ainsi : Historique\ranges_sans_verification.txt.
 À la mise à jour, les documents déjà en attente sont relus (plusieurs secondes chacun).
 
 ## État du projet

@@ -502,3 +502,32 @@ def test_non_lisible_compte_a_part_et_pas_dans_le_repertoire():
     texte = bilan_texte(corr, "v")
     assert "Illisibles ou sans nom (NON LISIBLE) : 1" in texte and "exact, sans retouche : 0/0" in texte
     assert len(Repertoire([("NON", "LISIBLE")])) == 0
+
+
+def test_ranger_les_documents_surs(env):
+    from gestion_patients.repertoire import Repertoire
+    emp, reglages, journal, t, recevoir = env
+    autre = ["Docteur Jean EXEMPLE", "RPPS 10101010101", "Thiais, le 28/11/2026",
+             "Monsieur Pierre DUBOIS", "Injection tous les jours"]
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    t.valider(doc["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))   # patient connu
+    recevoir("IMG-20261128-WA0002.jpg", autre, 2)
+    t.passe()
+    assert len(t.documents_surs()) == 1
+    (final,) = t.ranger_surs()
+    assert final.name == "DUBOIS_PIERRE_2026-11-28.pdf" and not journal.en_attente()
+    assert "DUBOIS_PIERRE_2026-11-28.pdf" in (emp.historique / "ranges_sans_verification.txt").read_text(encoding="utf-8")
+    assert len(journal.corrections()) == 1            # le rangement d'un coup n'est pas compté
+
+
+def test_avis_rangement_cumule_depuis_le_palier():
+    from gestion_patients.suivi import avis_rangement
+    base = dict(le="2027-01-01", type_propose="ordonnance", type_final="ordonnance", exact=True,
+                erreurs=[], motifs=[], doublon_signale=False, squelette=None)
+    corr = ([dict(base, version="2027.01.01.2", auto_possible=True)] * 18
+            + [dict(base, version="2027.01.01.4", auto_possible=True)] * 2
+            + [dict(base, version="2027.01.01.4", auto_possible=False)] * 40)
+    assert avis_rangement(corr)[0]
+    assert not avis_rangement(corr + [dict(base, version="2027.01.01.4", auto_possible=True, exact=False)])[0]

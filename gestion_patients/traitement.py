@@ -300,7 +300,9 @@ class Traitement:
         raise ValueError("Choisissez Ordonnance ou Mutuelle.")
 
     def valider(self, id_: int, type_: str, nom: str, prenom: str | None, civilite: str | None,
-                date_: date | None = None, annee: int | None = None) -> Path:
+                date_: date | None = None, annee: int | None = None, verifie: bool = True) -> Path:
+        """verifie=False : rangement d'un document sûr sans que l'infirmière l'ait regardé
+        (pas compté dans le suivi des corrections, pas de nouvelles propositions)."""
         with self.verrou:
             doc = next(d for d in self.journal.en_attente() if d["id"] == id_)
             nom_final = self.nom_fichier(type_, nom, prenom, civilite, date_, annee)
@@ -311,16 +313,44 @@ class Traitement:
             final = deplacer_sans_ecraser(source, dossier, nom_final)
             self.journal.mettre_a_jour(doc["empreinte"], statut="classe", type=type_,
                                        fichier=str(final), nom_propose=final.name)
-            self._noter_correction(doc, type_, comparer(doc, type_, nom, prenom, civilite, date_, annee))
+            if verifie:
+                self._noter_correction(doc, type_, comparer(doc, type_, nom, prenom, civilite, date_, annee))
             self.journal.retirer_attente(id_)
             if type_ == cl.ORDONNANCE and prenom:
                 self.journal.ajouter_patient(normaliser(f"{nom} {prenom}"))
             log.info("Validé et classé (attente n°%d)", id_)
+        if not verifie:
+            return final
         try:   # les autres documents de ce patient reçoivent tout de suite la bonne proposition
             self.reproposer(relire=False, seulement=Repertoire([(nom, prenom)]))
         except Exception:
             log.exception("Nouvelle proposition impossible")
         return final
+
+    def documents_surs(self) -> list[dict]:
+        """Documents en attente que l'application rangerait seule : patient déjà validé,
+        lu par les règles, date sûre, pas de doublon possible."""
+        return [d for d in self.documents_en_attente()
+                if d.get("auto_possible") and d.get("version") == __version__ and not d.get("doublon_de")
+                and d.get("type") in (cl.ORDONNANCE, cl.MUTUELLE)]
+
+    def ranger_surs(self) -> list[Path]:
+        """Range d'un coup les documents sûrs. La liste est ajoutée à
+        Historique/ranges_sans_verification.txt pour pouvoir les retrouver."""
+        ranges = []
+        for d in self.documents_surs():
+            try:
+                ranges.append(self.valider(
+                    d["id"], d["type"], d["nom"], d["prenom"], d["civilite"],
+                    date.fromisoformat(d["date"]) if d.get("date") else None, d.get("annee"), verifie=False))
+            except Exception as e:
+                log.warning("Rangement impossible (attente n°%d) : %s", d["id"], e)
+        if ranges:
+            with open(self.emp.historique / "ranges_sans_verification.txt", "a", encoding="utf-8") as f:
+                f.write(f"--- {datetime.now():%d/%m/%Y %H:%M} : {len(ranges)} document(s)\n")
+                f.writelines(f"{p.parent.name}\\{p.name}\n" for p in ranges)
+            log.info("Documents sûrs rangés d'un coup : %d", len(ranges))
+        return ranges
 
     # ---------------------------------------------------------------- nouvelles propositions
 

@@ -196,8 +196,17 @@ class Patient:
 def _mots(segment: str) -> list[str]:
     """Mots alphabétiques d'un segment (texte original, accents conservés)."""
     segment = segment.replace("’", "'")
-    return [m for m in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'\-]*", segment)
-            if sans_accents(m).lower() not in MOTS_EXCLUS]
+    bruts = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'\-]*", segment)
+    garder = [sans_accents(m).lower() not in MOTS_EXCLUS for m in bruts]
+    # Particule en majuscules devant un NOM : « LE GALL », « DE LA FONTAINE »
+    for i in range(len(bruts) - 2, -1, -1):
+        if (not garder[i] and bruts[i].upper() in _PARTICULES and bruts[i].isupper()
+                and garder[i + 1] and _est_majuscule(bruts[i + 1])):
+            garder[i] = True
+    return [m for m, g in zip(bruts, garder) if g]
+
+
+_PARTICULES = {"LE", "LA", "DE", "DU", "DES"}
 
 
 def _est_majuscule(mot: str) -> bool:
@@ -243,7 +252,11 @@ _LIBELLE_NOM_NAISSANCE = re.compile(r"\bnom\s+de\s+naissance\s*:\s*", re.I)
 _LIBELLE_NOM_USAGE = re.compile(r"\bnom\s+(?:d'usage|usuel|utilise|marital|d'epouse)\s*:\s*", re.I)
 # « NOM/Prénom : », « Nom et prénom : », « Prénom de naissance / Nom de naissance : »
 _LIBELLE_COMBINE = re.compile(r"\b(nom|pr[eé]noms?)(?:\s+de naissance)?\s*(?:/|-|&|\bet\b)?\s*"
-                              r"(pr[eé]noms?|nom)(?:\s+de naissance)?\s*:\s*", re.I)
+                              r"(pr[eé]noms?|nom)(?:\s+de naissance|\s+du patient)?\s*:\s*", re.I)
+# Ligne lisible du code 2D des ordonnances : « [N.Nai] DUPONT |[Pr.1] MARIE |[DDN] … »
+_CODE_2D = re.compile(r"\[N\.?\w*\]\s*([^|\[]+?)\s*\|\s*\[Pr\.?\d?\]\s*([^|\[]+?)\s*\|")
+# Bandeau de logiciel hospitalier : « Pat.: Marie DUPONT|F|01/02/1950|… »
+_BANDEAU = re.compile(r"([A-Za-zÀ-ÖØ-öø-ÿ'\- ]{3,40})\|\s*[MF]\s*\|\s*\d{2}/\d{2}/\d{4}")
 _LIBELLE_PATIENT = re.compile(r"\b(?:patient|patiente|beneficiaire|assure|assuree|titulaire)\s*(?:\(e\))?\s*:\s*", re.I)
 
 
@@ -282,10 +295,13 @@ def patient_par_libelles(lignes: list[str]) -> Patient | None:
     Libellé combiné (« NOM/Prénom : DUPONT Marie ») : on sépare par la casse, dans
     l'ordre du libellé. Le nom d'usage passe avant le nom de naissance : c'est
     celui sous lequel la patiente est connue."""
-    for ligne in lignes:
+    for i, ligne in enumerate(lignes):
         m = _LIBELLE_COMBINE.search(sans_accents(ligne))
         if m:
             mots = _apres_libelle(ligne, _LIBELLE_COMBINE)
+            if not mots and not ligne[m.end():].strip() and i + 1 < len(lignes):
+                # valeur sur la ligne suivante ; « DUPONT99 » : chiffres collés par la lecture
+                mots = _mots(_segment_patient(re.sub(r"(?<=[A-Za-zÀ-ÿ])\d+", "", lignes[i + 1])))
             if mots:
                 prenom_dabord = m.group(1).lower().startswith("pr")
                 return separer_nom_prenom(_deux_groupes(mots[:4]), ordre_nom_dabord=not prenom_dabord)
@@ -420,8 +436,25 @@ def _candidat_virgule_nee(lignes: list[str]):
             yield 1, i, p
 
 
+def _patient_code(lignes: list[str]) -> Patient | None:
+    """Lignes écrites par les logiciels (code 2D, bandeau hospitalier) : très fiables."""
+    for l in lignes:
+        m = _CODE_2D.search(l)
+        if m:
+            nom, prenom = _mots(m.group(1)), _mots(m.group(2))
+            if nom and prenom:
+                return Patient(nom=" ".join(nom), prenom=" ".join(prenom), fiable=True)
+    for l in lignes:
+        m = _BANDEAU.search(l)
+        if m:
+            mots = _deux_groupes(_mots(re.split(r"[:]", m.group(1))[-1])[-4:], depuis_la_fin=True)
+            if len(mots) >= 2:
+                return separer_nom_prenom(mots, ordre_nom_dabord=False)
+    return None
+
+
 def patient_ordonnance(lignes: list[str]) -> Patient:
-    p = patient_par_libelles(lignes)
+    p = patient_par_libelles(lignes) or _patient_code(lignes)
     if p:
         return p
     # Plusieurs personnes peuvent être citées (médecins, cadre de santé…) : on garde
@@ -460,6 +493,8 @@ _NSS = r"[12]\s?\d{2}\s?\d{2}\s?\d{2}\s?\d{3}\s?\d{3}\s?\d{2}(?!\d)"
 _DATE_COURTE = r"\d{2}\s?/\s?\d{2}\s?/\s?\d{4}"
 _DATE_NSS = re.compile(rf"{_DATE_COURTE}\s+{_NSS}\s+")
 _NSS_DATE = re.compile(rf"(?<!\d){_NSS}\s+{_DATE_COURTE}")
+# « Né(e) le 01/02/1950 LE GALL MARIE 2500299123456 » : le nom entre la naissance et le n° de sécu
+_DATE_NOM_NSS = re.compile(rf"{_DATE_COURTE}\s+((?:[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'\-]*\s+){{1,4}})\d{{13}}")
 
 
 # Civilité suivie de mots en MAJUSCULES, éventuellement d'un prénom : « MME DUPONT MARIE », « M. DUPONT Paul »
@@ -487,6 +522,8 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
             ajouter(_deux_groupes(_mots(_segment_patient(l[m.end():]))[:5]))
         for m in _DATE_NSS.finditer(l):
             ajouter(_deux_groupes(_mots(re.split(r"\S*\d", l[m.end():])[0])[:4]))
+        for m in _DATE_NOM_NSS.finditer(l):
+            ajouter(_deux_groupes(_mots(m.group(1))[:4]))
         for m in _NSS_DATE.finditer(l):
             avant = re.split(r"[:)\d]", l[:m.start()])[-1]
             ajouter(_deux_groupes(_mots(avant)[-4:], depuis_la_fin=True))

@@ -138,6 +138,22 @@ def avis_bascule(s: dict) -> tuple[bool, str]:
                   "les documents douteux continueront d'arriver dans la fenêtre.")
 
 
+# Depuis cette version, « sûr » veut dire : patient déjà validé ET lu par les règles.
+PALIER_SUR = "2027.01.01.2"
+
+
+def _cle_version(v: str | None) -> tuple:
+    return tuple(int(x) for x in (v or "0").split(".") if x.isdigit())
+
+
+def avis_rangement(corrections: list[dict]) -> tuple[bool, str]:
+    """Peut-on ranger d'un coup les documents en attente jugés sûrs ?
+    Même critère que la bascule, sur toutes les versions depuis PALIER_SUR."""
+    lot = [dict(c, version="cumul") for c in corrections
+           if _cle_version(c["version"]) >= _cle_version(PALIER_SUR)]
+    return avis_bascule(statistiques(lot, "cumul"))
+
+
 def bilan_texte(corrections: list[dict], version: str = __version__) -> str:
     s = statistiques(corrections, version)
     docs = s["documents"]

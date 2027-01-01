@@ -480,3 +480,36 @@ def test_date_ordonnance_du():
 def test_date_du_au_reste_exclue():
     v = date_prescription(["Thiais, le 27/11/2026", "pansement du 28/11/2026 au 30/11/2026"], AUJ)
     assert v.valeur == date(2026, 11, 27) and v.fiable
+
+
+# --- lot du 01/01/2027
+
+def test_particule_en_majuscules_gardee():
+    lignes = ["Docteur ROUX Paul", "Thiais, le 27/11/2026", "Monsieur LE GALL Pierre Né le 01/02/1950"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("LE GALL", "Pierre")
+
+
+def test_particule_pas_gardee_devant_un_mot_exclu():
+    from gestion_patients.extraction import _mots
+    assert _mots("DATE DE NAISSANCE") == []
+
+
+def test_nom_et_prenom_du_patient_ligne_suivante():
+    lignes = ["HOPITAL TEST", "Nom et Prénom du patient :", "MERCIER99 Suzanne", "Age:"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_ligne_du_code_2d():
+    lignes = ["Dr ROUX Paul", "[N.Nai] MERCIER |[Pr.1] SUZANNE |[DDN] 01/02/1950 |[S] F"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "SUZANNE")
+
+
+def test_bandeau_hospitalier():
+    lignes = ["Docteur ROUX Paul", "Pat.: Suzanne MERCIER|F|01/02/1950|1234567890|123456789"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_mutuelle_naissance_nom_nss13():
+    from gestion_patients.extraction import patient_mutuelle
+    p = patient_mutuelle(["Bénéficiaire Né(e) le 01/02/1950 LE GALL MARIE 2500299123456 Adhérent"])
+    assert nom_prenom(p) == ("LE GALL", "MARIE")

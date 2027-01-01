@@ -126,6 +126,7 @@ class FenetreValidation(tk.Toplevel):
         d.columnconfigure(1, weight=1)
         self.l_compteur = ttk.Label(d, style="Titre.TLabel")
         self.l_compteur.grid(row=0, column=0, columnspan=2, sticky="w")
+        self.b_surs = ttk.Button(d, command=self.ranger_surs)
         self.l_raisons = ttk.Label(d, style="Raison.TLabel", wraplength=400, justify="left")
         self.l_raisons.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 10))
 
@@ -193,6 +194,13 @@ class FenetreValidation(tk.Toplevel):
         return self.docs[self.position]
 
     def afficher(self) -> None:
+        from .suivi import avis_rangement
+        surs = self.traitement.documents_surs()
+        if surs and avis_rangement(self.traitement.journal.corrections())[0]:
+            self.b_surs.configure(text=f"Ranger d'un coup les {len(surs)} document(s) sûr(s)")
+            self.b_surs.grid(row=0, column=1, sticky="e")
+        else:
+            self.b_surs.grid_forget()
         d = self.doc()
         self.l_compteur.configure(text=f"Document {self.position + 1} sur {len(self.docs)}")
         self.l_raisons.configure(text="\n".join(f"• {r}" for r in d["raisons"]))
@@ -268,6 +276,17 @@ class FenetreValidation(tk.Toplevel):
                     else "Ce n'est ni une ordonnance ni une mutuelle : supprimer ?")
         if messagebox.askyesno("Confirmer", question, parent=self):
             self.traitement.rejeter(self.doc()["id"], statut)
+            self.recharger()
+
+    def ranger_surs(self) -> None:
+        n = len(self.traitement.documents_surs())
+        question = (f"Ranger {n} document(s) sans les regarder ?\n\n"
+                    "Ce sont ceux dont le patient a déjà été validé et dont le nom et la date "
+                    "ont été lus avec certitude. La liste sera dans "
+                    "Historique\\ranges_sans_verification.txt.")
+        if messagebox.askyesno("Ranger les documents sûrs", question, parent=self):
+            ranges = self.traitement.ranger_surs()
+            messagebox.showinfo("Ranger les documents sûrs", f"{len(ranges)} document(s) rangé(s).", parent=self)
             self.recharger()
 
     def suivant(self) -> None:
