@@ -158,6 +158,16 @@ def annee_validite(lignes: list[str]) -> Valeur:
             if partiel:  # « 01/01/2026 au 31/12 » : fin coupée sur la photo
                 return Valeur(dates[0].year, True)
             return Valeur(dates[0].year, False, "une seule date de validité lue")
+    for i, n in enumerate(norm):
+        # Tableau « Droits du | au » : ligne suivante = naissance, début, fin (« 01/02/50 01/01/27 31/12/27 »)
+        if re.search(r"droits du\s*(?:\S+\s*)?au\b", n) and i + 1 < len(norm):
+            dates = [d for d, _ in trouver_dates(norm[i + 1])]
+            if len(dates) >= 2:
+                return Valeur(dates[-1].year, len(dates) >= 3, "" if len(dates) >= 3 else "année lue d'après « droits du … au … »")
+        # « Période de validité 2027 » : l'année seule
+        m = re.search(r"validit\w*\s*:?\s*(20\d{2})(?![\d/])", n)
+        if m and not trouver_dates(n[m.start():]):
+            return Valeur(int(m.group(1)), False, "année de validité écrite seule")
     return Valeur(None, False, "période de validité introuvable")
 
 
@@ -410,7 +420,8 @@ def _candidats_civilite(lignes: list[str]):
             # « Dr M. DUPONT » : c'est le médecin ; « Cadre de santé : Mme X » : un soignant
             if re.search(r"\b(docteur|dr|pr)\b\.?\s*$", avant) or _ROLE_AVANT.search(avant.rstrip(" :")):
                 continue
-            reste = re.sub(r"\(\s*n[ée]e?\s+[^)]*\)", " ", ligne[fin:])   # « DUPONT (née MARTIN) Marie »
+            # « DUPONT (née MARTIN) Marie », « DUPONT (MARTIN) Pierre » : nom de naissance entre parenthèses
+            reste = re.sub(r"\(\s*(?:n[ée]e?\s+[^)]*|[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ' \-]+)\)", " ", ligne[fin:])
             reste = _EPOUSE.sub(r"\1\3", reste)   # « LAMBERT épouse MERCIER » -> nom d'usage « MERCIER »
             mots = _deux_groupes(_mots(_segment_patient(reste))[:5])
             mots_reste = bool(mots)
@@ -531,7 +542,7 @@ def _est_connu(mots: list[str], connus) -> bool:
 _NSS = r"[12]\s?\d{2}\s?\d{2}\s?\d{2}\s?\d{3}\s?\d{3}\s?\d{2}(?!\d)"
 _DATE_COURTE = r"\d{2}\s?/\s?\d{2}\s?/\s?\d{4}"
 _DATE_NSS = re.compile(rf"{_DATE_COURTE}\s+{_NSS}\s+")
-_NSS_DATE = re.compile(rf"(?<!\d){_NSS}\s+{_DATE_COURTE}")
+_NSS_DATE = re.compile(rf"(?<!\d){_NSS}\s+\d{{2}}\s?/\s?\d{{2}}\s?/\s?\d{{2}}")   # année sur 2 ou 4 chiffres
 # « Né(e) le 01/02/1950 LE GALL MARIE 2500299123456 » : le nom entre la naissance et le n° de sécu
 _DATE_NOM_NSS = re.compile(rf"{_DATE_COURTE}\s+((?:[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'\-]*\s+){{1,4}})\d{{13}}")
 

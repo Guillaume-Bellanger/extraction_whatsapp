@@ -547,3 +547,22 @@ def test_mutuelle_paire_sans_le_mot_validite():
 def test_mutuelle_droits_ouverts():
     v = annee_validite(["DROITS EN COURS OUVERTS 31/12/2027", "Nom - Prénom DUPONT MARIE"])
     assert v.valeur == 2027 and not v.fiable
+
+
+# --- lot .8
+
+def test_nom_de_naissance_entre_parentheses_sans_nee():
+    lignes = ["Docteur ROUX Paul", "Thiais, le 27/11/2026", "M. DUPONT (MARTIN) Pierre", "Né le 01/02/1950 à PARIS"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("DUPONT", "Pierre")
+
+
+def test_mutuelle_tableau_droits_du_au():
+    from gestion_patients.extraction import patient_mutuelle
+    lignes = ["MUTUELLE TEST Droits du au", "MERCIER SUZANNE 250029912345612 01/02/50 01/01/27 31/12/27",
+              "N° AMC: 123 456 789"]
+    assert annee_validite(lignes).valeur == 2027
+    assert nom_prenom(patient_mutuelle(lignes)) == ("MERCIER", "SUZANNE")
+
+
+def test_mutuelle_annee_seule_apres_validite():
+    assert annee_validite(["N°AMC:12345678 Période de validité 2027"]).valeur == 2027

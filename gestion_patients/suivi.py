@@ -194,10 +194,13 @@ def bilan_texte(corrections: list[dict], version: str = __version__) -> str:
               f"{sum(c['doublon_signale'] for c in s['doublons'])} signalé(s) par l'application ; "
               f"{sum(1 for c in s['documents'] if c['doublon_signale'])} signalé(s) à tort"]
 
-    motifs = Counter(m for c in s["documents"] + s["rejetes"] for m in c["motifs"])
+    lot_motifs = s["documents"] + s["rejetes"]
+    motifs = Counter(m for c in lot_motifs for m in set(c["motifs"]))
     if motifs:
-        l += ["", "Raisons de doute les plus fréquentes :"]
-        l += [f"  {n:>3} × {m}" for m, n in motifs.most_common(8)]
+        l += ["", "Raisons de doute les plus fréquentes (et part des propositions quand même justes) :"]
+        for m, n in motifs.most_common(10):
+            justes = sum(1 for c in lot_motifs if m in c["motifs"] and c["exact"] and c["type_final"] != "rejete")
+            l.append(f"  {n:>3} × {m} — {100 * justes // n} % justes")
 
     l += ["", f"Si le classement automatique avait été activé : {len(s['auto'])} document(s) "
           f"sur {s['total']} auraient été rangés sans vérification, "
