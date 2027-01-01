@@ -450,3 +450,41 @@ def test_reprise_progression_et_date_de_reference(env):
     assert bilan.nouveaux_en_attente == 1
     (doc,) = journal.en_attente()
     assert doc["date"] == "2023-12-28"        # jugée par rapport à la date de réception
+
+
+# ------------------------------------------------------------------ nouvelles propositions
+
+def test_valider_repropose_les_autres_documents_du_patient(env):
+    emp, reglages, journal, t, recevoir = env
+    sans_civilite = ["Docteur Jean EXEMPLE", "RPPS 10101010101", "Thiais, le 27/11/2026",
+                     "DUBOIS Pierre", "Injection tous les jours"]
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    recevoir("IMG-20261128-WA0002.jpg", sans_civilite, 2)
+    t.passe()
+    premier, second = journal.en_attente()
+    assert second["nom"] is None or second["prenom"] is None          # pas trouvé par les règles
+    t.valider(premier["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))
+    (second,) = journal.en_attente()
+    assert (second["nom"], second["prenom"]) == ("DUBOIS", "PIERRE")
+    assert "patient reconnu parmi ceux déjà validés" in second["raisons"]
+
+
+def test_reproposer_relit_les_documents_d_une_ancienne_version(env):
+    emp, reglages, journal, t, recevoir = env
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    journal.modifier_attente(doc["id"], lignes=None, version="ancienne", nom=None)
+    assert t.reproposer() == 1
+    (doc,) = journal.en_attente()
+    assert doc["nom"] == "DUBOIS" and doc["version"] != "ancienne" and doc["lignes"]
+
+
+def test_structures_mettent_en_tete_les_erreurs_en_automatique():
+    from gestion_patients.suivi import structures_texte
+    base = dict(version="v", type_propose="ordonnance", type_final="ordonnance", exact=False,
+                doublon_signale=False, motifs=[])
+    corr = [dict(base, auto_possible=False, erreurs=["nom_absent"], squelette='["A"]'),
+            dict(base, auto_possible=True, erreurs=["nom_faux"], squelette='["B"]')]
+    texte = structures_texte(corr, "v")
+    assert texte.index("AURAIT ÉTÉ RANGÉ SEUL") < texte.index("nom non trouvé")

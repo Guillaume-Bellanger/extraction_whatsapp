@@ -410,3 +410,73 @@ def test_deux_noms_differents_a_verifier():
     lignes = ["Docteur ROUX Paul", "Nom utilisé : MERCIER - Nom de naissance : LAMBERT - 1er prénom : SUZANNE"]
     p = patient_ordonnance(lignes)
     assert p.nom == "MERCIER" and not p.fiable
+
+
+# --- répertoire des patients déjà validés
+
+from gestion_patients.repertoire import Repertoire
+
+
+def test_repertoire_reconnait_un_patient_sans_civilite():
+    rep = Repertoire([("MERCIER", "SUZANNE")])
+    lignes = ["Docteur ROUX Paul", "Créteil, le 28/11/2026", "MERCIER Suzanne", "Pansement tous les jours"]
+    r = analyser_texte(lignes, rep)
+    assert r.nom_propose == "MERCIER_SUZANNE_2026-11-28.pdf"
+    assert r.statut == A_VERIFIER and "patient reconnu parmi ceux déjà validés" in r.raisons
+
+
+def test_repertoire_patient_lu_et_connu_peut_etre_range_seul():
+    rep = Repertoire([("MARTIN-DURAND", "CLAIRE")])
+    assert analyser_texte(ORDO_IMPRIMEE, rep).statut == CLASSE
+
+
+def test_repertoire_nouveau_patient_a_verifier():
+    rep = Repertoire([("MERCIER", "SUZANNE")])
+    r = analyser_texte(ORDO_IMPRIMEE, rep)
+    assert r.statut == A_VERIFIER and "nouveau patient (jamais validé)" in r.raisons
+
+
+def test_repertoire_ignore_civilite_seule_et_noms_courts():
+    rep = Repertoire([("DUPONT", "MME"), ("LI", "ANNA")])
+    assert len(rep) == 0
+
+
+def test_repertoire_prenom_compose_et_accents():
+    rep = Repertoire([("LE-GALL", "JEAN-PIERRE")])
+    assert rep.chercher(["Jean Pierre Le Gall, né le 01/02/1950"]) == [("LE-GALL", "JEAN-PIERRE")]
+
+
+# --- mutuelles : nom à côté du n° de sécurité sociale, civilité
+
+def test_mutuelle_date_nss_puis_nom():
+    lignes = ["ATTESTATION DE TIERS PAYANT", "Période de validité : du 01/01/2027 au 31/12/2027",
+              "01/02/1950 250029912345612 MERCIER SUZANNE XY1234"]
+    r = analyser_texte(lignes)
+    assert (r.nom, r.prenom, r.annee) == ("MERCIER", "SUZANNE", 2027)
+
+
+def test_mutuelle_nom_puis_nss_espace_puis_date():
+    lignes = ["CARTE DE TIERS PAYANT", "PÉRIODE DE VALIDITE : 01/01/2027 au 31/12/2027",
+              "Nom & Prénom Rang N° INSEE Né(e) le",
+              "MERCIER SUZANNE 2 50 02 99 123 456 12 01/02/1950 100% 100%"]
+    r = analyser_texte(lignes)
+    assert (r.nom, r.prenom) == ("MERCIER", "SUZANNE")
+
+
+def test_mutuelle_civilite_en_dernier_recours():
+    lignes = ["Carte mutuelle tiers payant", "Période de validité: du 01/01/2027 au 31/12/2027",
+              "de MME MERCIER SUZANNE Carte mutuelle tiers payant"]
+    r = analyser_texte(lignes)
+    assert (r.nom, r.prenom, r.civilite) == ("MERCIER", "SUZANNE", "MME") and r.statut == A_VERIFIER
+
+
+# --- date « Ordonnance du … »
+
+def test_date_ordonnance_du():
+    v = date_prescription(["Ordonnance du 28/11/2026 à 10:30", "Née le 01/02/1950"], AUJ)
+    assert v.valeur == date(2026, 11, 28) and v.fiable
+
+
+def test_date_du_au_reste_exclue():
+    v = date_prescription(["Thiais, le 27/11/2026", "pansement du 28/11/2026 au 30/11/2026"], AUJ)
+    assert v.valeur == date(2026, 11, 27) and v.fiable

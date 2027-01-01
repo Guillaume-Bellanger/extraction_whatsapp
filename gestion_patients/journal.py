@@ -1,7 +1,10 @@
 """Journal SQLite : ce qui a été vu, traité, classé, et ce qui attend une validation.
 
-Aucun texte de document n'est stocké. Pour reconnaître une autre photo du même
+Aucun texte de document classé n'est stocké. Pour reconnaître une autre photo du même
 document, on garde une « signature » : l'empreinte de chaque mot, illisible.
+Seul le texte lu des documents EN ATTENTE est gardé (comme leur PDF dans A_VERIFIER),
+pour refaire la proposition quand un patient vient d'être validé ; il disparaît à la
+validation ou au rejet.
 Les noms des patients n'apparaissent que là où ils sont indispensables (documents
 en attente de validation, liste des patients connus), comme dans les noms de fichiers.
 """
@@ -94,7 +97,7 @@ class Journal:
         """Ajoute les colonnes des versions récentes à une base existante."""
         colonnes = {r[1] for r in self.db.execute("PRAGMA table_info(attente)")}
         for nom, type_ in (("auto_possible", "INTEGER DEFAULT 0"), ("squelette", "TEXT"),
-                           ("version", "TEXT")):
+                           ("version", "TEXT"), ("lignes", "TEXT")):
             if nom not in colonnes:
                 self.db.execute(f"ALTER TABLE attente ADD COLUMN {nom} {type_}")
 
@@ -155,6 +158,18 @@ class Journal:
             d["raisons"] = json.loads(d["raisons"] or "[]")
             res.append(d)
         return res
+
+    @_protege
+    def attente_existe(self, id_: int) -> bool:
+        return self.db.execute("SELECT 1 FROM attente WHERE id = ?", (id_,)).fetchone() is not None
+
+    @_protege
+    def modifier_attente(self, id_: int, **champs) -> None:
+        if "raisons" in champs:
+            champs["raisons"] = json.dumps(champs["raisons"], ensure_ascii=False)
+        cles = ", ".join(f"{k} = ?" for k in champs)
+        self.db.execute(f"UPDATE attente SET {cles} WHERE id = ?", (*champs.values(), id_))
+        self.db.commit()
 
     @_protege
     def nombre_en_attente(self) -> int:

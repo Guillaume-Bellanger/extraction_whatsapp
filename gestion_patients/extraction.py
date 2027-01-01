@@ -64,7 +64,8 @@ _EXCLURE_AVANT = re.compile(
     r"|rdv|rendez|operation|intervention|opere|chirurgi|hospitalis|edite|imprime"
 )
 _FORMULE_FORTE = re.compile(
-    r"([a-z]\s*,\s*le|\bfait\b.{0,30}\ble|\bdate\s*(de prescription|d'edition)?\s*:?)\s*$")
+    r"([a-z]\s*,\s*le|\bfait\b.{0,30}\ble|\bdate\s*(de prescription|d'edition)?\s*:?"
+    r"|\bordonnance\s+(?:du|le)|\bprescrit[e]?\s+le|\bprescription\s+du)\s*$")
 _JOURS = r"(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
 # « Le 9 déc. 2026 », « Le lundi 15 décembre 2026 » seuls en début de ligne (logiciels médicaux)
 _LE_DEBUT_LIGNE = re.compile(rf"^\W*le[\s\-:.]*(?:{_JOURS}\s*)?$")     # aussi « Le-27-12-2026 »
@@ -83,7 +84,7 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
         n = normaliser(ligne)
         for d, pos in trouver_dates(n):
             avant = n[max(0, pos - 30):pos]
-            if _EXCLURE_AVANT.search(avant):
+            if _EXCLURE_AVANT.search(avant) and not _FORMULE_FORTE.search(avant):
                 continue
             if d > aujourdhui + timedelta(days=2) or d < aujourdhui - timedelta(days=3 * 365):
                 continue
@@ -446,6 +447,26 @@ def _candidat_nom(mots: list[str]) -> bool:
     return 2 <= len(mots) <= 5 and any(_est_majuscule(m) for m in mots)
 
 
+def _est_connu(mots: list[str], connus) -> bool:
+    if hasattr(connus, "contient"):           # répertoire : toutes les coupures nom / prénom
+        return any(connus.contient(" ".join(a), " ".join(b))
+                   for k in range(1, len(mots)) for a, b in ((mots[:k], mots[k:]), (mots[k:], mots[:k])))
+    return normaliser(" ".join(mots)) in connus or normaliser(" ".join(reversed(mots))) in connus
+
+
+# N° de sécurité sociale (15 chiffres, groupés ou non) et date de naissance, de part et d'autre du nom :
+# « 01/02/1950 250029912345612 DUPONT MARIE » ou « DUPONT MARIE 2 50 02 99 123 456 12 01/02/1950 »
+_NSS = r"[12]\s?\d{2}\s?\d{2}\s?\d{2}\s?\d{3}\s?\d{3}\s?\d{2}(?!\d)"
+_DATE_COURTE = r"\d{2}\s?/\s?\d{2}\s?/\s?\d{4}"
+_DATE_NSS = re.compile(rf"{_DATE_COURTE}\s+{_NSS}\s+")
+_NSS_DATE = re.compile(rf"(?<!\d){_NSS}\s+{_DATE_COURTE}")
+
+
+# Civilité suivie de mots en MAJUSCULES, éventuellement d'un prénom : « MME DUPONT MARIE », « M. DUPONT Paul »
+_CIV_MUTUELLE = re.compile(rf"\b(MADAME|Madame|MONSIEUR|Monsieur|MME|Mme|MR|M\.)\s+"
+                           rf"((?:{_MAJ}\s+){{0,3}}{_MAJ}(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-ÿ'\-]+(?![\wà-ÿ]))?)")
+
+
 def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None) -> Patient:
     """Bénéficiaire(s) d'une carte ou attestation de mutuelle.
 
@@ -464,6 +485,11 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
     for l in lignes:
         for m in _NAISSANCE_RANG_NSS.finditer(l):
             ajouter(_deux_groupes(_mots(_segment_patient(l[m.end():]))[:5]))
+        for m in _DATE_NSS.finditer(l):
+            ajouter(_deux_groupes(_mots(re.split(r"\S*\d", l[m.end():])[0])[:4]))
+        for m in _NSS_DATE.finditer(l):
+            avant = re.split(r"[:)\d]", l[:m.start()])[-1]
+            ajouter(_deux_groupes(_mots(avant)[-4:], depuis_la_fin=True))
     for i, l in enumerate(lignes):
         if candidats:
             break
@@ -488,14 +514,23 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
             mots = _apres_libelle(l, _LIBELLE_PATIENT)
             if mots:
                 ajouter(mots)
+    if not candidats:                          # « … de MME DUPONT MARIE Carte mutuelle … »
+        for l in lignes:
+            m = _CIV_MUTUELLE.search(l)
+            if m:
+                mots = m.group(2).split()
+                if len(mots) >= 3 and not _est_majuscule(mots[-1]):
+                    mots = mots[:-1]        # « MERCIER SUZANNE Carte » : « Carte » n'est pas un prénom
+                p = separer_nom_prenom(mots, ordre_nom_dabord=True)
+                p.civilite = CIVILITES.get(m.group(1).lower().rstrip(".") if m.group(1) != "M." else "m.")
+                p.fiable, p.raison = False, "bénéficiaire trouvé par sa civilité seulement"
+                return p
     textes = [" ".join(c) for c in candidats]
     if not candidats:
         return Patient(raison="aucun bénéficiaire lisible")
     if len(candidats) > 1:
         if patients_connus:
-            connus = [c for c in candidats
-                      if normaliser(" ".join(c)) in patients_connus
-                      or normaliser(" ".join(reversed(c))) in patients_connus]
+            connus = [c for c in candidats if _est_connu(c, patients_connus)]
             if len(connus) == 1:
                 p = separer_nom_prenom(connus[0], ordre_nom_dabord=True)
                 p.candidats = textes

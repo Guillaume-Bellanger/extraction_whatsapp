@@ -29,13 +29,14 @@ from pathlib import Path
 
 from . import __version__
 from . import classification as cl
-from .analyse import CLASSE, ERREUR, IGNORE, analyser, empreinte
+from .analyse import CLASSE, ERREUR, IGNORE, Resultat, analyser, decider, empreinte
 from .anonymisation import squelette
 from .config import Emplacements, Reglages
 from .doublons import SEUIL_CONTENU, SEUIL_VISUEL, SEUIL_VISUEL_TEXTE, distance
 from .journal import Journal, signature, similarite_signatures
 from .nommage import chemin_libre, nom_mutuelle, nom_ordonnance
 from .pdf import deplacer_sans_ecraser, vers_pdf
+from .repertoire import Repertoire
 from .suivi import comparer, motif_anonyme
 from .texte import normaliser
 from .whatsapp import date_reception, est_candidat
@@ -138,7 +139,7 @@ class Traitement:
             dossier_nom = self._dossier_par_nom(chemin)
             if dossier_nom is not None:
                 return self._ranger_par_nom(chemin, emp_fichier, dossier_nom)
-            patients = self.journal.patients()
+            patients = Repertoire.depuis_journal(self.journal)
 
         # Date de référence = date de réception : une ordonnance de 2024 reprise
         # aujourd'hui est jugée par rapport à 2024 (dates impossibles, trop anciennes).
@@ -241,7 +242,8 @@ class Traitement:
             nom=r.nom, prenom=r.prenom, civilite=r.civilite,
             date=r.date.isoformat() if r.date else None, annee=r.annee,
             raisons=raisons, doublon_de=doublon_de, auto_possible=int(auto_possible),
-            squelette=json.dumps(squelette(r.lignes), ensure_ascii=False), version=__version__)
+            squelette=json.dumps(squelette(r.lignes), ensure_ascii=False), version=__version__,
+            lignes=json.dumps(r.lignes, ensure_ascii=False))
         self.journal.enregistrer(emp_fichier, "attente", dhash=r.dhash, signature_mots=sig,
                                  nom_recu=chemin.name, type_=r.type, fichier=str(pdf),
                                  nom_propose=r.nom_propose)
@@ -314,7 +316,66 @@ class Traitement:
             if type_ == cl.ORDONNANCE and prenom:
                 self.journal.ajouter_patient(normaliser(f"{nom} {prenom}"))
             log.info("Validé et classé (attente n°%d)", id_)
-            return final
+        try:   # les autres documents de ce patient reçoivent tout de suite la bonne proposition
+            self.reproposer(relire=False, seulement=Repertoire([(nom, prenom)]))
+        except Exception:
+            log.exception("Nouvelle proposition impossible")
+        return final
+
+    # ---------------------------------------------------------------- nouvelles propositions
+
+    def reproposer(self, arret: threading.Event | None = None, relire: bool = True,
+                   seulement: Repertoire | None = None) -> int:
+        """Refait la proposition des documents en attente avec les règles actuelles et
+        les patients déjà validés.
+
+        relire : un document mis en attente par une version précédente (texte non
+        gardé) est relu depuis sa photo d'origine — plusieurs secondes par document.
+        seulement : ne refaire que les documents où figure l'un de ces patients.
+        Renvoie le nombre de propositions refaites."""
+        with self.verrou:
+            docs = self.journal.en_attente()
+            rep = Repertoire.depuis_journal(self.journal)
+        faits = 0
+        for k, d in enumerate(docs, 1):
+            if arret is not None and arret.is_set():
+                break
+            if relire:
+                self.progression = (k, len(docs))
+            original = Path(d["original"]) if d.get("original") else None
+            if d.get("lignes"):
+                lignes = json.loads(d["lignes"])
+            elif relire and original and original.exists() and d.get("version") != __version__:
+                try:
+                    lignes = [l.texte for l in self.moteur.lire(original)[0]]
+                except Exception as e:
+                    log.warning("Relecture impossible (attente n°%d) : %s", d["id"], e)
+                    continue
+            else:
+                continue
+            if seulement is not None and not seulement.chercher(lignes):
+                continue
+            r = decider(Resultat(chemin=original or Path(d["pdf"]), lignes=lignes), rep,
+                        date_reception(original) if original else None)
+            champs = dict(lignes=json.dumps(lignes, ensure_ascii=False), version=__version__)
+            if r.type != cl.AUTRE:
+                raisons = [x for x in d["raisons"] if x.startswith("doublon")] + r.raisons
+                champs.update(type=r.type, nom=r.nom, prenom=r.prenom, civilite=r.civilite,
+                              date=r.date.isoformat() if r.date else None, annee=r.annee,
+                              raisons=raisons,
+                              auto_possible=int(r.statut == CLASSE and not d.get("doublon_de")),
+                              squelette=json.dumps(squelette(lignes), ensure_ascii=False))
+            with self.verrou:
+                if self.journal.attente_existe(d["id"]):        # pas validé entre-temps
+                    self.journal.modifier_attente(d["id"], **champs)
+                    if r.type != cl.AUTRE:
+                        self.journal.mettre_a_jour(d["empreinte"], nom_propose=r.nom_propose)
+                    faits += 1
+        if relire:
+            self.progression = (0, 0)
+        if faits:
+            log.info("Propositions refaites : %d document(s) en attente", faits)
+        return faits
 
     def rejeter(self, id_: int, statut: str = "rejete") -> None:
         """« Pas un document » (statut rejete) ou « Doublon » (statut doublon) :

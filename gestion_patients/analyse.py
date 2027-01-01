@@ -9,10 +9,11 @@ from datetime import date
 from pathlib import Path
 
 from . import classification as cl
-from .extraction import annee_validite, date_prescription, patient_mutuelle, patient_ordonnance
+from .extraction import Patient, annee_validite, date_prescription, patient_mutuelle, patient_ordonnance
 from .nommage import nom_mutuelle, nom_ordonnance
 from .doublons import CONTENU, comparer, empreinte_visuelle
 from .ocr import MoteurOCR, charger_pages
+from .repertoire import Repertoire
 
 CLASSE = "classe"
 A_VERIFIER = "a_verifier"
@@ -71,9 +72,32 @@ def analyser(chemin: Path, moteur: MoteurOCR, patients_connus: set[str] | None =
     return r
 
 
-def decider(r: Resultat, patients_connus: set[str] | None = None,
+def _avec_repertoire(p: Patient, lignes: list[str], rep: Repertoire) -> Patient:
+    """Confronte le patient lu aux patients déjà validés par l'infirmière.
+
+    - patient lu et déjà connu : rien ne change (seul cas rangé sans vérification) ;
+    - un seul patient connu présent dans le texte : il est proposé, écrit comme
+      elle l'a validé, mais à vérifier ;
+    - patient jamais validé : proposé, mais à vérifier.
+    """
+    if p.nom and rep.contient(p.nom, p.prenom):
+        return p
+    trouves = rep.chercher(lignes)
+    if len(trouves) == 1:
+        nom, prenom = trouves[0]
+        return Patient(nom=nom, prenom=prenom, fiable=False,
+                       raison="patient reconnu parmi ceux déjà validés", candidats=p.candidats)
+    if p.nom and p.fiable:
+        p.fiable, p.raison = False, "nouveau patient (jamais validé)"
+    return p
+
+
+def decider(r: Resultat, patients_connus: Repertoire | set[str] | None = None,
             aujourdhui: date | None = None) -> Resultat:
-    """Applique les règles métier au texte lu (séparé de l'OCR pour être testable)."""
+    """Applique les règles métier au texte lu (séparé de l'OCR pour être testable).
+
+    `patients_connus` : répertoire des patients déjà validés. Une fois qu'il n'est
+    plus vide, seul un patient déjà connu peut être rangé sans vérification."""
     r.type, r.score_ordonnance, r.score_mutuelle, type_certain = cl.classer(r.lignes)
     if r.type == cl.AUTRE:
         r.statut = IGNORE
@@ -89,6 +113,8 @@ def decider(r: Resultat, patients_connus: set[str] | None = None,
         p = patient_mutuelle(r.lignes, patients_connus)
         v = annee_validite(r.lignes)
         r.annee = v.valeur
+    if isinstance(patients_connus, Repertoire) and len(patients_connus):
+        p = _avec_repertoire(p, r.lignes, patients_connus)
     r.nom, r.prenom, r.civilite, r.candidats = p.nom, p.prenom, p.civilite, p.candidats
     for ok, raison in ((p.fiable, p.raison), (v.fiable, v.raison)):
         if not ok and raison:

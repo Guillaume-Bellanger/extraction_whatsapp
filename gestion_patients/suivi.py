@@ -183,20 +183,40 @@ def bilan_texte(corrections: list[dict], version: str = __version__) -> str:
     return "\n".join(l)
 
 
-def structures_texte(corrections: list[dict], version: str = __version__, maximum: int = 15) -> str:
-    """Mise en page anonyme (squelette) des derniers documents mal lus."""
+def _echantillon(lot: list[dict], maximum: int) -> list[dict]:
+    """D'abord les documents qui auraient été rangés seuls avec une erreur (les plus
+    graves), puis un document par type d'erreur à tour de rôle, les plus récents d'abord."""
+    graves = [c for c in reversed(lot) if c["auto_possible"]][:maximum // 2]
+    groupes: dict[str, list[dict]] = {}
+    for c in reversed(lot):
+        if c not in graves:
+            cle = (c["type_final"], tuple(c["erreurs"]))
+            groupes.setdefault(str(cle), []).append(c)
+    choisis = list(graves)
+    while len(choisis) < maximum and any(groupes.values()):
+        for g in groupes.values():
+            if g and len(choisis) < maximum:
+                choisis.append(g.pop(0))
+    return choisis
+
+
+def structures_texte(corrections: list[dict], version: str = __version__, maximum: int = 30) -> str:
+    """Mise en page anonyme (squelette) d'un échantillon varié de documents mal lus."""
     lot = [c for c in corrections if c["version"] == version and c["squelette"]
            and c["type_final"] != "doublon" and not (c["exact"] and c["type_final"] != "rejete")]
     if not lot:
         return "Aucun document mal lu à transmettre."
+    lot = _echantillon(lot, maximum)
     blocs = [f"STRUCTURE DES DOCUMENTS MAL LUS (anonyme) — règles version {version}",
              "Noms, dates et chiffres sont remplacés : Xxx / XXX / xxx et 9.", ""]
-    for i, c in enumerate(lot[-maximum:], 1):
+    for i, c in enumerate(lot, 1):
         if c["type_final"] == "rejete":
             entete = f"proposé {c['type_propose'] or '?'} — en fait pas un document"
         else:
             entete = (f"proposé {c['type_propose'] or '?'} — en fait {c['type_final']} — "
                       + (", ".join(ERREURS[e] for e in c["erreurs"]) or "exact"))
+        if c["auto_possible"]:
+            entete += " — AURAIT ÉTÉ RANGÉ SEUL"
         blocs.append(f"=== Document {i} : {entete}")
         blocs += json.loads(c["squelette"])
         blocs.append("")

@@ -34,6 +34,14 @@ rangées directement. Plusieurs heures possibles : laisser le PC allumé et bran
 Avancement : menu de l'icône, ligne « Lecture en cours : N / total ».
 Les fichiers déjà traités (journal) ne sont jamais relus.
 
+## Patients déjà validés
+
+Chaque patient validé une fois (nom + prénom) est reconnu ensuite dans le texte des
+nouveaux documents, même sans « Madame » ni « Nom : ». Dès qu'elle valide un patient,
+ses autres documents en attente reçoivent la bonne proposition.
+Classement automatique : seulement pour un patient déjà validé, lu par les règles.
+À la mise à jour, les documents déjà en attente sont relus (plusieurs secondes chacun).
+
 ## État du projet
 
 - [x] Spécification

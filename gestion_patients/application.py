@@ -91,6 +91,8 @@ class Application:
                 self.evenements.put("nouveaux")
 
         try:
+            # documents mis en attente par une version précédente : nouvelle proposition
+            self.traitement.reproposer(self.arret)
             bilan = self.traitement.passe(self.arret, au_fil)
             log.info("Vérification (%s) : %s", motif, bilan)
             # Rappel à chaque vérification tant que des documents attendent.
