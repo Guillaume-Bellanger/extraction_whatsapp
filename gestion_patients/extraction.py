@@ -85,7 +85,9 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
         n = normaliser(ligne)
         for d, pos in trouver_dates(n):
             avant = n[max(0, pos - 30):pos]
-            if _EXCLURE_AVANT.search(avant) and not _FORMULE_FORTE.search(avant):
+            horodatee = re.match(r"\S+\s*a\s*\d{1,2}\s*[:h]\s*\d{2}", n[pos:])   # « du 28/12/2026 à 10:30 »
+            if _EXCLURE_AVANT.search(avant) and not _FORMULE_FORTE.search(avant) \
+                    and not (horodatee and re.search(r"\bdu\s*$", avant)):
                 continue
             if d > aujourdhui + timedelta(days=2) or d < aujourdhui - timedelta(days=3 * 365):
                 if _FORMULE_FORTE.search(avant) and d.year >= 2015:
@@ -95,6 +97,8 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
                 score = 1   # « Le9 déc. » : chiffre collé, souvent un « 1 » ou « 2 » perdu à la lecture
             elif _FORMULE_FORTE.search(avant) or _LE_DEBUT_LIGNE.match(n[:pos]):
                 score = 3
+            elif horodatee and re.search(r"\bdu\s*$", avant):
+                score = 2
             elif _LE_AVANT.search(avant):
                 score = 2
             else:
@@ -280,10 +284,16 @@ _LIBELLE_NOM_USAGE = re.compile(r"\bnom\s+(?:d'usage|usuel|utilise|marital|d'epo
 _LIBELLE_COMBINE = re.compile(r"\b(nom|pr[eé]noms?)(?:\s+de naissance)?\s*(?:/|-|&|\bet\b)?\s*"
                               r"(pr[eé]noms?|nom)(?:\s+de naissance|\s+du patient)?\s*:\s*", re.I)
 # Ligne lisible du code 2D des ordonnances : « [N.Nai] DUPONT |[Pr.1] MARIE |[DDN] … »
-_CODE_2D = re.compile(r"\[N\.?\w*\]\s*([^|\[]+?)\s*\|\s*\[Pr\.?\d?\]\s*([^|\[]+?)\s*\|")
+_CODE_2D = re.compile(r"\[N\.?\w*\]\s*([^|\[]+?)\s*\|?\s*\[Pr\.?\d?\]\s*([^|\[]+?)\s*\|")
 # Bandeau de logiciel hospitalier : « Pat.: Marie DUPONT|F|01/02/1950|… »
 _BANDEAU = re.compile(r"([A-Za-zÀ-ÖØ-öø-ÿ'\- ]{3,40})\|\s*[MF]\s*\|\s*\d{2}/\d{2}/\d{4}")
-_LIBELLE_PATIENT = re.compile(r"\b(?:patient|patiente|beneficiaire|assure|assuree|titulaire)\s*(?:\(e\))?\s*:\s*", re.I)
+_LIBELLE_PATIENT = re.compile(r"\b(?:patient|patiente|beneficiaire|assure|assuree|titulaire)\s*(?:\(e\))?"
+                              r"(?:\s+social)?\s*:\s*", re.I)
+# Logiciels hospitaliers : « N. Usu. : DUPONT », « Pr. 1: Marie », « N. et Pr. Usu. : DUPONT, MARIE »
+_N_USAGE = re.compile(r"\bN\.\s*(?:usu|usa)\w*\.?\s*:\s*", re.I)
+_N_NAISS = re.compile(r"\bN\.\s*nai\w*\.?\s*:\s*", re.I)
+_PR1 = re.compile(r"\bPr\.?\s*1\s*:\s*", re.I)
+_N_ET_PR = re.compile(r"\bN\.?\s*et\s*Pr\.?\s*(?:usu|usa)?\w*\.?\s*:\s*([^,]+),\s*([A-Za-zÀ-ÿ'\-]+)", re.I)
 
 
 def _apres_libelle(ligne: str, motif: re.Pattern) -> list[str] | None:
@@ -293,8 +303,8 @@ def _apres_libelle(ligne: str, motif: re.Pattern) -> list[str] | None:
         return None
     reste = ligne[m.end():]
     # s'arrête au libellé suivant, ou à « - » (« Nom : X - 1er prénom : Y »)
-    reste = re.split(r"\s[-–]\s|\b(?:pr[eé]noms?|nom|n[ée]e?|date|sexe|age|adresse)\b\s*[:(]", reste,
-                     flags=re.I)[0]
+    reste = re.split(r"\s[-–]\s|\b(?:pr[eé]noms?|nom|n[ée]e?|date|sexe|age|adresse)\b\s*[:(]|\bn\s*[°ºo]\s",
+                     reste, flags=re.I)[0]
     return _mots(_segment_patient(reste)) or None
 
 
@@ -488,6 +498,15 @@ def _candidat_virgule_nee(lignes: list[str]):
 
 def _patient_code(lignes: list[str]) -> Patient | None:
     """Lignes écrites par les logiciels (code 2D, bandeau hospitalier) : très fiables."""
+    texte = " ".join(lignes)
+    m = _N_ET_PR.search(texte)
+    if m and _mots(m.group(1)) and _mots(m.group(2)):
+        return Patient(nom=" ".join(_mots(m.group(1))), prenom=_mots(m.group(2))[0], fiable=True)
+    nom = next((x for l in lignes for x in [_apres_libelle(l, _N_USAGE)] if x), None) \
+        or next((x for l in lignes for x in [_apres_libelle(l, _N_NAISS)] if x), None)
+    prenom = next((x for l in lignes for x in [_apres_libelle(l, _PR1)] if x), None)
+    if nom and prenom:
+        return Patient(nom=" ".join(nom[:3]), prenom=prenom[0], fiable=True)
     for l in lignes:
         m = _CODE_2D.search(l)
         if m:
@@ -505,6 +524,12 @@ def _patient_code(lignes: list[str]) -> Patient | None:
 
 def patient_ordonnance(lignes: list[str]) -> Patient:
     p = patient_par_libelles(lignes) or _patient_code(lignes)
+    if p and not p.prenom:
+        # « M. DUPONT Pierre » plus haut, puis « Nom de naissance : DUPONT » : le prénom est là
+        autres = [c for c in _candidats_civilite(lignes) if c[2].prenom]
+        meme = [c for c in autres if normaliser(c[2].nom or "") == normaliser(p.nom or "")]
+        if meme:
+            return max(meme, key=lambda c: (c[0], -c[1]))[2]
     if p:
         return p
     # Plusieurs personnes peuvent être citées (médecins, cadre de santé…) : on garde
@@ -543,6 +568,7 @@ _NSS = r"[12]\s?\d{2}\s?\d{2}\s?\d{2}\s?\d{3}\s?\d{3}\s?\d{2}(?!\d)"
 _DATE_COURTE = r"\d{2}\s?/\s?\d{2}\s?/\s?\d{4}"
 _DATE_NSS = re.compile(rf"{_DATE_COURTE}\s+{_NSS}\s+")
 _NSS_DATE = re.compile(rf"(?<!\d){_NSS}\s+\d{{2}}\s?/\s?\d{{2}}\s?/\s?\d{{2}}")   # année sur 2 ou 4 chiffres
+_NOM_NAISSANCE_RANG = re.compile(rf"{_DATE_COURTE}\s+\d\s+\d{{13}}")
 # « Né(e) le 01/02/1950 LE GALL MARIE 2500299123456 » : le nom entre la naissance et le n° de sécu
 _DATE_NOM_NSS = re.compile(rf"{_DATE_COURTE}\s+((?:[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'\-]*\s+){{1,4}})\d{{13}}")
 
@@ -574,6 +600,8 @@ def patient_mutuelle(lignes: list[str], patients_connus: set[str] | None = None)
             ajouter(_deux_groupes(_mots(re.split(r"\S*\d", l[m.end():])[0])[:4]))
         for m in _DATE_NOM_NSS.finditer(l):
             ajouter(_deux_groupes(_mots(m.group(1))[:4]))
+        for m in _NOM_NAISSANCE_RANG.finditer(l):     # « DUPONT MARIE 01/02/1950 1 2500299123456 12 »
+            ajouter(_deux_groupes(_mots(re.split(r"[:)\d]", l[:m.start()])[-1])[-4:], depuis_la_fin=True))
         for m in _NSS_DATE.finditer(l):
             avant = re.split(r"[:)\d]", l[:m.start()])[-1]
             ajouter(_deux_groupes(_mots(avant)[-4:], depuis_la_fin=True))

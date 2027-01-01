@@ -566,3 +566,42 @@ def test_mutuelle_tableau_droits_du_au():
 
 def test_mutuelle_annee_seule_apres_validite():
     assert annee_validite(["N°AMC:12345678 Période de validité 2027"]).valeur == 2027
+
+
+# --- lot .9
+
+def test_code_2d_sans_barre():
+    lignes = ["Dr ROUX Paul", "[N.Nai] MERCIER [Pr.1] SUZANNE |[DDN] 01/02/1950 |S] F"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "SUZANNE")
+
+
+def test_libelles_hospitaliers_n_usu_pr1():
+    lignes = ["ORDONNANCE DU 28/11/2026", "N. Usu. : MERCIER", "Pr. 1: Suzanne", "N. Nai. : LAMBERT"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_nom_prenom_colles_au_numero():
+    lignes = ["Docteur ROUX", "NOM:MERCIER PRENOM: Suzanne N° IPP : 123456789 DDN:01/02/1950"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_civilite_avec_prenom_plutot_que_nom_de_naissance_seul():
+    lignes = ["Docteur ROUX Paul", "Créteil, le Lundi 12 mai 2026", "M. DUPONT Pierre",
+              "Nom de naissance : DUPONT", "Né le : 01/02/1950 à PARIS"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("DUPONT", "Pierre")
+
+
+def test_date_du_avec_heure():
+    v = date_prescription(["Patient Xxx du 28/11/2026 à 10:30", "Né le 01/02/1950"], AUJ)
+    assert v.valeur == date(2026, 11, 28)
+
+
+def test_mutuelle_nom_avant_naissance_rang_nss():
+    from gestion_patients.extraction import patient_mutuelle
+    p = patient_mutuelle(["Nom -Prénom", "MERCIER SUZANNE 01/02/1950 1 2500299123456 12 100% 100%"])
+    assert nom_prenom(p) == ("MERCIER", "SUZANNE")
+
+
+def test_mutuelle_assure_social():
+    from gestion_patients.extraction import patient_mutuelle
+    assert patient_mutuelle(["Assuré social : MERCIER SUZANNE Code"]).nom is not None

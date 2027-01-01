@@ -97,6 +97,9 @@ def comparer(propose: dict, type_: str, nom: str, prenom: str | None, civilite: 
 
 # ---------------------------------------------------------------------------- bilan
 
+_ERREURS_NOM = {"nom_absent", "nom_faux", "inverse", "prenom_absent", "prenom_faux", "illisible", "type"}
+
+
 def _pct(a: int, b: int) -> str:
     return f"{a}/{b} ({100 * a // b} %)" if b else "0/0"
 
@@ -199,8 +202,11 @@ def bilan_texte(corrections: list[dict], version: str = __version__) -> str:
     if motifs:
         l += ["", "Raisons de doute les plus fréquentes (et part des propositions quand même justes) :"]
         for m, n in motifs.most_common(10):
-            justes = sum(1 for c in lot_motifs if m in c["motifs"] and c["exact"] and c["type_final"] != "rejete")
-            l.append(f"  {n:>3} × {m} — {100 * justes // n} % justes")
+            avec = [c for c in lot_motifs if m in c["motifs"] and c["type_final"] != "rejete"]
+            justes = sum(1 for c in avec if c["exact"])
+            noms = sum(1 for c in avec if not set(c["erreurs"]) & _ERREURS_NOM)
+            l.append(f"  {n:>3} × {m} — {100 * justes // n} % justes"
+                     + (f" (nom et prénom justes : {100 * noms // len(avec)} %)" if avec else ""))
 
     l += ["", f"Si le classement automatique avait été activé : {len(s['auto'])} document(s) "
           f"sur {s['total']} auraient été rangés sans vérification, "
