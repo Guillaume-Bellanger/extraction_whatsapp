@@ -605,3 +605,18 @@ def test_mutuelle_nom_avant_naissance_rang_nss():
 def test_mutuelle_assure_social():
     from gestion_patients.extraction import patient_mutuelle
     assert patient_mutuelle(["Assuré social : MERCIER SUZANNE Code"]).nom is not None
+
+
+def test_compte_rendu_hospitalisation_jamais_range_seul():
+    from gestion_patients.analyse import Resultat, decider, CLASSE
+    from gestion_patients.repertoire import Repertoire
+    from pathlib import Path
+    rep = Repertoire([("DUBOIS", "Pierre")])
+    cr = ["HOPITAL TEST", "SERVICE DE MEDECINE", "Docteur Jean EXEMPLE", "Thiais, le 27/11/2026",
+          "Monsieur DUBOIS Pierre, né le 01/02/1950, âgé de 76 ans, a été hospitalisé du 01/11/2026 au 20/11/2026",
+          "Mode de sortie : Domicile", "Dr Jean EXEMPLE"]
+    r = decider(Resultat(chemin=Path("x.jpg"), lignes=cr), rep, AUJ)
+    assert r.statut != CLASSE
+    ordo = cr[:4] + ["Monsieur DUBOIS Pierre", "Faire pratiquer par IDE à domicile un pansement"]
+    r2 = decider(Resultat(chemin=Path("x.jpg"), lignes=ordo), rep, AUJ)
+    assert not any("soin infirmier" in x for x in r2.raisons)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -14,6 +15,7 @@ from .nommage import nom_mutuelle, nom_ordonnance
 from .doublons import CONTENU, comparer, empreinte_visuelle
 from .ocr import MoteurOCR, charger_pages
 from .repertoire import Repertoire
+from .texte import normaliser
 
 CLASSE = "classe"
 A_VERIFIER = "a_verifier"
@@ -92,6 +94,11 @@ def _avec_repertoire(p: Patient, lignes: list[str], rep: Repertoire) -> Patient:
     return p
 
 
+_MARQUE_ORDONNANCE = re.compile(
+    r"\bordonnance|\bprescri|\bide\b|infirmi|faire (?:pratiquer|realiser|faire|par)|"
+    r"\bpansements?\b|\binjections?\b|\bprise de sang\b")
+
+
 def decider(r: Resultat, patients_connus: Repertoire | set[str] | None = None,
             aujourdhui: date | None = None) -> Resultat:
     """Applique les règles métier au texte lu (séparé de l'OCR pour être testable).
@@ -125,7 +132,12 @@ def decider(r: Resultat, patients_connus: Repertoire | set[str] | None = None,
     elif r.nom and r.type == cl.MUTUELLE and r.annee:
         r.nom_propose = nom_mutuelle(r.nom, r.prenom, r.civilite, r.annee)
 
-    fiable = type_certain and p.fiable and v.fiable and r.nom_propose
+    # Une ordonnance rangée seule doit le dire : « ordonnance », « prescription » ou un soin
+    # infirmier. Sinon (compte rendu, bulletin d'hospitalisation, courrier…) : vérification.
+    marque = r.type != cl.ORDONNANCE or _MARQUE_ORDONNANCE.search(normaliser(" ".join(r.lignes)))
+    if not marque:
+        r.raisons.append("ni « ordonnance » ni soin infirmier écrit (compte rendu ? courrier ?)")
+    fiable = type_certain and marque and p.fiable and v.fiable and r.nom_propose
     r.statut = CLASSE if fiable else A_VERIFIER
     return r
 
