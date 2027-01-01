@@ -162,6 +162,8 @@ def test_classement_direct_hors_validation_systematique(env):
     assert bilan.classes == 2
     assert fichiers(emp.ordonnances) == ["DUBOIS_PIERRE_2026-11-27.pdf"]
     assert fichiers(emp.mutuelles) == ["DUBOIS_PIERRE_2027.pdf"]
+    liste = (emp.historique / "ranges_sans_verification.txt").read_text(encoding="utf-8")
+    assert "DUBOIS_PIERRE_2026-11-27.pdf" in liste and "2026" in liste
 
 
 def test_validation_refusee_si_incomplete(env):

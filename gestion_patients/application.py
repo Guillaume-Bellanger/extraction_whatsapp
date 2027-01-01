@@ -252,7 +252,18 @@ def main() -> int:
                     help="change la date à partir de laquelle les fichiers reçus sont traités, puis s'arrête")
     ap.add_argument("--classer-sans-validation", "--mettre-de-cote", action="store_true",
                     help="range, sans vérification et par année, TOUS les documents en attente")
+    ap.add_argument("--rangement-auto", choices=["oui", "non"],
+                    help="oui : les documents sûrs sont rangés sans validation ; non : tout est validé")
     a = ap.parse_args()
+
+    if a.rangement_auto:
+        import json
+        emp, _ = charger(a.racine)
+        donnees = json.loads(emp.fichier_reglages.read_text(encoding="utf-8"))
+        donnees["validation_systematique"] = a.rangement_auto == "non"
+        emp.fichier_reglages.write_text(json.dumps(donnees, indent=2, ensure_ascii=False), encoding="utf-8")
+        print("Rangement automatique des documents sûrs : " + ("ACTIVÉ" if a.rangement_auto == "oui" else "désactivé"))
+        return 0
 
     if a.classer_sans_validation:
         emp, reglages = charger(a.racine)

@@ -278,6 +278,7 @@ class Traitement:
         if r.type == cl.ORDONNANCE and r.prenom:
             self.journal.ajouter_patient(normaliser(f"{r.nom} {r.prenom}"))
         self._nettoyer(chemin)
+        self._noter_sans_verification([final])
         log.info("Classé automatiquement : %s", chemin.name)
         return "classe"
 
@@ -349,6 +350,13 @@ class Traitement:
                 if d.get("auto_possible") and d.get("version") == __version__ and not d.get("doublon_de")
                 and d.get("type") in (cl.ORDONNANCE, cl.MUTUELLE)]
 
+    def _noter_sans_verification(self, ranges: list[Path]) -> None:
+        """Liste des documents rangés sans que l'infirmière les ait vus (pour les retrouver)."""
+        docs = self.emp.racine / "Documents"
+        with open(self.emp.historique / "ranges_sans_verification.txt", "a", encoding="utf-8") as f:
+            f.write(f"--- {datetime.now():%d/%m/%Y %H:%M} : {len(ranges)} document(s)\n")
+            f.writelines(f"{p.relative_to(docs) if p.is_relative_to(docs) else p.name}\n" for p in ranges)
+
     def ranger_surs(self) -> list[Path]:
         """Range d'un coup les documents sûrs. La liste est ajoutée à
         Historique/ranges_sans_verification.txt pour pouvoir les retrouver."""
@@ -361,9 +369,7 @@ class Traitement:
             except Exception as e:
                 log.warning("Rangement impossible (attente n°%d) : %s", d["id"], e)
         if ranges:
-            with open(self.emp.historique / "ranges_sans_verification.txt", "a", encoding="utf-8") as f:
-                f.write(f"--- {datetime.now():%d/%m/%Y %H:%M} : {len(ranges)} document(s)\n")
-                f.writelines(f"{p.parent.name}\\{p.name}\n" for p in ranges)
+            self._noter_sans_verification(ranges)
             log.info("Documents sûrs rangés d'un coup : %d", len(ranges))
         return ranges
 

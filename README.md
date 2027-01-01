@@ -43,6 +43,13 @@ documents encore en attente sont rangés d'un coup, sans vérification, dans
 `Documents\Historique non trié\AAAA\`. Rien n'est supprimé. Ces documents ne servent pas de
 référence pour reconnaître les patients ; les documents reçus ensuite passent par la validation.
 
+### Rangement automatique des documents sûrs
+
+Double-clic sur `activer_rangement_auto.bat` (revenir en arrière : `activer_rangement_auto.bat non`).
+Un document est « sûr » quand son patient a déjà été validé et que tout a été lu sans doute ;
+il est alors rangé sans passer par la fenêtre et noté dans
+`Historique\ranges_sans_verification.txt`. Les autres documents restent à valider.
+
 ## Rangement par année
 
 Ordonnances et mutuelles sont rangées dans un sous-dossier par année (année de l'ordonnance,
