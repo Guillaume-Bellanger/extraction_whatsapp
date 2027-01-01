@@ -152,7 +152,8 @@ def annee_validite(lignes: list[str]) -> Valeur:
             a1, a2 = dates[0].year, dates[1].year
             if a1 == a2:
                 return Valeur(a1, True)
-            return Valeur(a1, False, f"période à cheval sur deux années ({a1}-{a2})")
+            # à cheval sur deux années : l'infirmière retient l'année de FIN
+            return Valeur(a2, a2 == a1 + 1)
         if len(dates) == 1:
             if partiel:  # « 01/01/2026 au 31/12 » : fin coupée sur la photo
                 return Valeur(dates[0].year, True)

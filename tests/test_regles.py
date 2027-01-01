@@ -101,7 +101,7 @@ def test_mutuelle_famille_resolue_par_patient_connu():
 
 def test_validite_a_cheval_sur_deux_annees():
     v = annee_validite(["Période de validité", "du 01/07/2026 au 30/06/2027"])
-    assert not v.fiable
+    assert v.valeur == 2027 and v.fiable            # l'infirmière retient l'année de fin
 
 
 def test_photo_privee_ignoree():

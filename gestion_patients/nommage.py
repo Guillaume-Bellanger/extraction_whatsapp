@@ -1,7 +1,7 @@
 """Construction du nom de fichier final.
 
   Ordonnance : NOM_PRENOM_AAAA-MM-JJ.pdf   (sans prénom : NOM_MME_… ou NOM_M_…)
-  Mutuelle   : NOM_PRENOM_AAAA.pdf
+  Mutuelle   : NOM_PRENOM_AAAA.pdf   (période sur deux années : année de fin)
 """
 
 from __future__ import annotations
