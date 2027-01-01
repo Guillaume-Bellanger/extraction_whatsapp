@@ -569,3 +569,18 @@ def test_annee_du_nom():
     assert annee_du_nom("DUPONT_MARIE_2027_2.pdf") == 2027
     assert annee_du_nom("DUPONT_MARIE_2027 (non vérifié).pdf") == 2027
     assert annee_du_nom("scan.pdf") is None
+
+
+def test_transmissions_rangees_par_annee(env):
+    emp, _, journal, t, _ = env
+    p = recevoir_pdf(emp, "TRANSMISSIONS 12-12.pdf", "semaine 1")
+    annee = date.fromtimestamp(p.stat().st_mtime).year
+    dossier = emp.racine / "Documents" / "Transmissions"
+    dossier.mkdir(parents=True)
+    ancien = dossier / "TRANSMISSIONS ancien.pdf"
+    ancien.write_bytes(b"%PDF")
+    vieux = time.mktime((2025, 6, 1, 12, 0, 0, 0, 0, -1))
+    os.utime(ancien, (vieux, vieux))
+    t.passe()
+    assert (dossier / str(annee) / "TRANSMISSIONS 12-12.pdf").exists()
+    assert (dossier / "2025" / "TRANSMISSIONS ancien.pdf").exists()

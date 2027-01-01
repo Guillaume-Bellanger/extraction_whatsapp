@@ -39,7 +39,7 @@ from .pdf import deplacer_sans_ecraser, vers_pdf
 from .repertoire import Repertoire
 from .suivi import comparer, motif_anonyme
 from .texte import normaliser
-from .whatsapp import date_reception, est_candidat
+from .whatsapp import NOM_WHATSAPP, date_reception, est_candidat
 
 log = logging.getLogger("gestion_patients")
 
@@ -54,6 +54,15 @@ class Bilan:
     ignores: int = 0
     doublons: int = 0
     erreurs: int = 0
+
+
+def date_reception_nom(nom_recu: str) -> int | None:
+    """Année de réception d'après un nom WhatsApp (IMG-20250310-WA0001.jpg)."""
+    m = NOM_WHATSAPP.search(nom_recu)
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d").year if m else None
+    except ValueError:
+        return None
 
 
 class Traitement:
@@ -193,7 +202,9 @@ class Traitement:
         return None
 
     def _ranger_par_nom(self, chemin: Path, emp_fichier: str, dossier: Path) -> str:
-        """Copie le fichier sous son nom d'origine (photo convertie en PDF), sans écraser."""
+        """Copie le fichier sous son nom d'origine (photo convertie en PDF), sans écraser,
+        dans le sous-dossier de l'année de réception."""
+        dossier = dossier / str(date_reception(chemin).year)
         dossier.mkdir(parents=True, exist_ok=True)
         if chemin.suffix.lower() == ".pdf":
             final = chemin_libre(dossier, chemin.name)
@@ -201,10 +212,10 @@ class Traitement:
         else:
             final = chemin_libre(dossier, chemin.stem + ".pdf")
             vers_pdf(chemin, final)
-        self.journal.enregistrer(emp_fichier, "classe", nom_recu=chemin.name, type_=dossier.name.lower(),
+        self.journal.enregistrer(emp_fichier, "classe", nom_recu=chemin.name, type_=dossier.parent.name.lower(),
                                  fichier=str(final), nom_propose=final.name)
         self._nettoyer(chemin)
-        log.info("Rangé d'après son nom dans %s : %s", dossier.name, chemin.name)
+        log.info("Rangé d'après son nom dans %s : %s", dossier.parent.name, chemin.name)
         return "classe"
 
     def _chercher_doublon(self, r, sig: list[str]):
@@ -369,11 +380,18 @@ class Traitement:
         Ordonnances ou Mutuelles (anciens classements, ou déposés à la main). Sans risque à répéter."""
         n = 0
         with self.verrou:
-            for base in (self.emp.ordonnances, self.emp.mutuelles):
+            par_nom = [self.emp.racine / "Documents" / Path(str(d)).name
+                       for d in (self.reglages.classer_par_nom or {}).values() if Path(str(d)).name]
+            for base in (self.emp.ordonnances, self.emp.mutuelles, *par_nom):
                 if not base.exists():
                     continue
                 for f in [f for f in base.iterdir() if f.is_file() and not f.name.startswith((".", "~"))]:
-                    annee = annee_du_nom(f.name) or datetime.fromtimestamp(f.stat().st_mtime).year
+                    if base in par_nom:      # transmissions : année de réception
+                        recu = self.journal.nom_recu(str(f))
+                        annee = (date_reception_nom(recu) if recu else None) \
+                            or datetime.fromtimestamp(f.stat().st_mtime).year
+                    else:
+                        annee = annee_du_nom(f.name) or datetime.fromtimestamp(f.stat().st_mtime).year
                     try:
                         final = deplacer_sans_ecraser(f, base / str(annee), f.name)
                     except OSError as e:     # fichier ouvert dans un autre logiciel : on réessaiera

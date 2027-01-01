@@ -46,8 +46,9 @@ référence pour reconnaître les patients ; les documents reçus ensuite passen
 ## Rangement par année
 
 Ordonnances et mutuelles sont rangées dans un sous-dossier par année (année de l'ordonnance,
-année de validité de la mutuelle). Les fichiers posés directement dans `Ordonnances` ou
-`Mutuelles` (anciens classements, dépôts à la main) y sont déplacés à chaque vérification.
+année de validité de la mutuelle). Transmissions : année de réception. Les fichiers posés directement dans
+`Ordonnances`, `Mutuelles` ou `Transmissions` (anciens classements, dépôts à la main) y sont
+déplacés à chaque vérification.
 
 ## Patients déjà validés
 

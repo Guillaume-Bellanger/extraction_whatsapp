@@ -137,6 +137,11 @@ class Journal:
             "SELECT * FROM fichiers WHERE statut IN ('attente', 'classe', 'classe_non_verifie')").fetchall()
 
     @_protege
+    def nom_recu(self, fichier: str) -> str | None:
+        r = self.db.execute("SELECT nom_recu FROM fichiers WHERE fichier = ?", (fichier,)).fetchone()
+        return r[0] if r else None
+
+    @_protege
     def changer_chemin(self, ancien: str, nouveau: str) -> None:
         """Un fichier classé a été déplacé (rangement par année)."""
         self.db.execute("UPDATE fichiers SET fichier = ? WHERE fichier = ?", (nouveau, ancien))
