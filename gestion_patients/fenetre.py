@@ -144,14 +144,18 @@ class FenetreValidation(tk.Toplevel):
         ttk.Radiobutton(f_type, text="Mutuelle", value=cl.MUTUELLE, variable=self.v_type,
                         command=self.maj_champs).pack(side="left")
 
-        def champ(ligne, texte, var, largeur=32):
+        def champ(ligne, texte, var, largeur=32, bouton=None):
             ttk.Label(d, text=texte).grid(row=ligne, column=0, sticky="w", pady=4)
-            e = ttk.Entry(d, textvariable=var, width=largeur, font=("Segoe UI", 11))
-            e.grid(row=ligne, column=1, sticky="w")
+            f = ttk.Frame(d)
+            f.grid(row=ligne, column=1, sticky="w")
+            e = ttk.Entry(f, textvariable=var, width=largeur, font=("Segoe UI", 11))
+            e.pack(side="left")
+            if bouton:
+                ttk.Button(f, text=bouton[0], command=bouton[1]).pack(side="left", padx=(10, 0))
             return e
 
-        self.e_nom = champ(4, "Nom", self.v_nom)
-        ttk.Button(d, text="Illisible / sans nom", command=self.illisible).grid(row=4, column=1, sticky="e")
+        self.e_nom = champ(4, "Nom", self.v_nom,
+                           bouton=("Illisible / sans nom : classer", self.illisible))
         champ(5, "Prénom", self.v_prenom)
         ttk.Label(d, text="Sans prénom").grid(row=6, column=0, sticky="w", pady=4)
         ttk.Combobox(d, textvariable=self.v_civ, values=list(CIVILITES), state="readonly",
@@ -174,10 +178,12 @@ class FenetreValidation(tk.Toplevel):
                    command=lambda: self.rejeter("rejete")).pack(side="left")
 
     def illisible(self) -> None:
-        """Document illisible ou sans nom de patient : fichier « NON_LISIBLE_… »."""
+        """Document illisible ou sans nom de patient : fichier « NON_LISIBLE_… », classé
+        aussitôt. S'il manque la date (ou l'année), un message le dit et rien n'est classé."""
         self.v_nom.set("NON")
         self.v_prenom.set("LISIBLE")
         self.v_civ.set("")
+        self.valider()
 
     # ------------------------------------------------------------ données
 
