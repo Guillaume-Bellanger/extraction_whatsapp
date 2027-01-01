@@ -513,3 +513,37 @@ def test_mutuelle_naissance_nom_nss13():
     from gestion_patients.extraction import patient_mutuelle
     p = patient_mutuelle(["Bénéficiaire Né(e) le 01/02/1950 LE GALL MARIE 2500299123456 Adhérent"])
     assert nom_prenom(p) == ("LE GALL", "MARIE")
+
+
+# --- lot .4
+
+def test_prenom_utilise_prioritaire():
+    lignes = ["Dr ROUX Paul", "Créteil, le 28/11/2026", "Nom et prénom de naissance : MERCIER Suzanne",
+              "Sexe : F, né le 01/02/1950 Prénom utilisé : Suzy 123456789"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzy")
+
+
+def test_nee_entre_parentheses():
+    lignes = ["Docteur ROUX Paul", "A Thiais, le 27/11/2026", "Mme MERCIER (née LAMBERT) Suzanne",
+              "Né(e) le:01/02/1950"]
+    assert nom_prenom(patient_ordonnance(lignes)) == ("MERCIER", "Suzanne")
+
+
+def test_nom_de_naissance_sans_deux_points():
+    lignes = ["SERVICE", "XY 12 Nom de naissance MERCIER SUZANNE Né(e)le 01/02/1950 IPP 123"]
+    p = patient_ordonnance(lignes)
+    assert p.nom == "MERCIER" and p.prenom == "SUZANNE" and not p.fiable
+
+
+def test_date_ville_le_hors_periode_gardee_a_verifier():
+    v = date_prescription(["Thiais, le 27/11/2022", "Né le 01/02/1950"], AUJ)
+    assert v.valeur == date(2022, 11, 27) and not v.fiable
+
+
+def test_mutuelle_paire_sans_le_mot_validite():
+    assert annee_validite(["Date de fin 01/01/2027 au31/12/2027"]).valeur == 2027
+
+
+def test_mutuelle_droits_ouverts():
+    v = annee_validite(["DROITS EN COURS OUVERTS 31/12/2027", "Nom - Prénom DUPONT MARIE"])
+    assert v.valeur == 2027 and not v.fiable

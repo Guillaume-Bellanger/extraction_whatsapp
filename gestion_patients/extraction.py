@@ -80,6 +80,7 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
     """
     aujourdhui = aujourdhui or date.today()
     candidats = []  # (score, ordre, date)
+    hors_periode = []
     for i, ligne in enumerate(lignes):
         n = normaliser(ligne)
         for d, pos in trouver_dates(n):
@@ -87,6 +88,8 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
             if _EXCLURE_AVANT.search(avant) and not _FORMULE_FORTE.search(avant):
                 continue
             if d > aujourdhui + timedelta(days=2) or d < aujourdhui - timedelta(days=3 * 365):
+                if _FORMULE_FORTE.search(avant) and d.year >= 2015:
+                    hors_periode.append((i, d))      # « Ville, le … » : gardée en dernier recours
                 continue
             if re.search(r"le$", avant) and re.match(r"\d(?!\d)", n[pos:]):
                 score = 1   # « Le9 déc. » : chiffre collé, souvent un « 1 » ou « 2 » perdu à la lecture
@@ -97,6 +100,8 @@ def date_prescription(lignes: list[str], aujourdhui: date | None = None) -> Vale
             else:
                 score = 1
             candidats.append((score, i, d))
+    if not candidats and hors_periode:
+        return Valeur(hors_periode[0][1], False, "date « Ville, le … » éloignée de la date de réception")
     if not candidats:
         return Valeur(None, False, "date de prescription introuvable")
     distinctes = {c[2] for c in candidats}
@@ -133,6 +138,13 @@ def annee_validite(lignes: list[str]) -> Valeur:
             zones.append(" ".join([n[n.index("validit"):], *norm[i + 1:i + 4]]))
     if not zones:
         zones = [n for n in norm if re.search(r"\bdu\b.*\bau\b", n)]
+    if not zones:   # « 01/01/2027 au31/12/2027 » sans le mot « validité »
+        zones = [m.group(0) for n in norm for m in [_PAIRE_AU.search(n)] if m]
+    if not zones:   # « DROITS EN COURS OUVERTS 31/12/2027 » : fin des droits
+        for n in norm:
+            m = re.search(r"droits\b.{0,25}\bouverts?\b(.{0,30})", n)
+            if m and trouver_dates(m.group(1)):
+                return Valeur(trouver_dates(m.group(1))[0][0].year, False, "année lue d'après « droits ouverts »")
     for zone in zones:
         dates = [d for d, _ in trouver_dates(zone)]
         partiel = re.search(r"\bau\s*\d{1,2}\s?/\s?\d{1,2}\b(?!\s?/)", zone)
@@ -249,6 +261,9 @@ _M_SANS_POINT = re.compile(r"(?<![A-Za-zÀ-ÖØ-öø-ÿ])M\.?\s+(?=[A-ZÀ-ÖØ-�
 _LIBELLE_NOM = re.compile(r"\bnom(?:\s+(?:de naissance|d'usage|du patient|de famille|marital))?\s*:\s*", re.I)
 _LIBELLE_PRENOM = re.compile(r"\bpr[eé]noms?\s*:\s*", re.I)
 _LIBELLE_NOM_NAISSANCE = re.compile(r"\bnom\s+de\s+naissance\s*:\s*", re.I)
+_LIBELLE_PRENOM_USAGE = re.compile(r"\bpr[eé]nom\s+(?:utilise|usuel|d'usage)\s*:\s*", re.I)
+# « Nom de naissance DUPONT MARIE Né(e) le » : sans deux-points, NOM en majuscules
+_NAISSANCE_SANS_DEUX_POINTS = re.compile(r"\bnom\s+de\s+naissance\s+(?=[A-Z]{2})", re.I)
 _LIBELLE_NOM_USAGE = re.compile(r"\bnom\s+(?:d'usage|usuel|utilise|marital|d'epouse)\s*:\s*", re.I)
 # « NOM/Prénom : », « Nom et prénom : », « Prénom de naissance / Nom de naissance : »
 _LIBELLE_COMBINE = re.compile(r"\b(nom|pr[eé]noms?)(?:\s+de naissance)?\s*(?:/|-|&|\bet\b)?\s*"
@@ -290,6 +305,18 @@ def _ajouter_nom_naissance(p: Patient, texte_apres: str) -> None:
 
 
 def patient_par_libelles(lignes: list[str]) -> Patient | None:
+    """Voir _patient_par_libelles ; le « Prénom utilisé » l'emporte sur le prénom d'état civil."""
+    p = _patient_par_libelles(lignes)
+    if p:
+        for l in lignes:
+            usage = _apres_libelle(l, _LIBELLE_PRENOM_USAGE)
+            if usage:
+                p.prenom = " ".join(usage[:2])
+                break
+    return p
+
+
+def _patient_par_libelles(lignes: list[str]) -> Patient | None:
     """« Nom : DUPONT  Prénom : Marie » (logiciels médicaux, formulaires).
 
     Libellé combiné (« NOM/Prénom : DUPONT Marie ») : on sépare par la casse, dans
@@ -311,9 +338,19 @@ def patient_par_libelles(lignes: list[str]) -> Patient | None:
         nom_naissance = nom_naissance or _apres_libelle(ligne, _LIBELLE_NOM_NAISSANCE)
         nom = nom or _apres_libelle(ligne, _LIBELLE_NOM)
         prenom = prenom or _apres_libelle(ligne, _LIBELLE_PRENOM)
+    if not (nom_usage or nom or nom_naissance):
+        for ligne in lignes:
+            m = _NAISSANCE_SANS_DEUX_POINTS.search(ligne)
+            if m:
+                mots = _deux_groupes(_mots(_segment_patient(ligne[m.end():]))[:4])
+                if mots:
+                    p = separer_nom_prenom(mots, ordre_nom_dabord=True)
+                    p.fiable, p.raison = False, "nom lu après « Nom de naissance » (sans deux-points)"
+                    return p
+    nom_naissance_seul = nom_naissance if not (nom_usage or nom) else None
     deux_noms = bool(nom_usage and nom_naissance
                      and [m.upper() for m in nom_usage] != [m.upper() for m in nom_naissance])
-    nom = nom_usage or nom          # le nom d'usage (marital) passe avant le nom de naissance
+    nom = nom_usage or nom or nom_naissance_seul   # le nom d'usage (marital) passe avant le nom de naissance
     if not nom:
         return None
     if prenom is None and len(nom) >= 2:
@@ -372,7 +409,8 @@ def _candidats_civilite(lignes: list[str]):
             # « Dr M. DUPONT » : c'est le médecin ; « Cadre de santé : Mme X » : un soignant
             if re.search(r"\b(docteur|dr|pr)\b\.?\s*$", avant) or _ROLE_AVANT.search(avant.rstrip(" :")):
                 continue
-            reste = _EPOUSE.sub(r"\1\3", ligne[fin:])   # « LAMBERT épouse MERCIER » -> nom d'usage « MERCIER »
+            reste = re.sub(r"\(\s*n[ée]e?\s+[^)]*\)", " ", ligne[fin:])   # « DUPONT (née MARTIN) Marie »
+            reste = _EPOUSE.sub(r"\1\3", reste)   # « LAMBERT épouse MERCIER » -> nom d'usage « MERCIER »
             mots = _deux_groupes(_mots(_segment_patient(reste))[:5])
             mots_reste = bool(mots)
             if not mots and suivante:      # nom écrit sur la ligne suivante
