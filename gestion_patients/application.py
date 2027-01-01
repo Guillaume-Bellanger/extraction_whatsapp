@@ -93,6 +93,8 @@ class Application:
         try:
             # documents mis en attente par une version précédente : nouvelle proposition
             self.traitement.reproposer(self.arret)
+            if not self.reglages.validation_systematique:    # rangement automatique des sûrs
+                self.traitement.ranger_surs()
             bilan = self.traitement.passe(self.arret, au_fil)
             log.info("Vérification (%s) : %s", motif, bilan)
             # Rappel à chaque vérification tant que des documents attendent.
@@ -252,9 +254,33 @@ def main() -> int:
                     help="change la date à partir de laquelle les fichiers reçus sont traités, puis s'arrête")
     ap.add_argument("--classer-sans-validation", "--mettre-de-cote", action="store_true",
                     help="range, sans vérification et par année, TOUS les documents en attente")
+    ap.add_argument("--remettre-en-validation", action="store_true",
+                    help="remet dans la fenêtre les documents rangés sans validation, sauf les sûrs")
     ap.add_argument("--rangement-auto", choices=["oui", "non"],
                     help="oui : les documents sûrs sont rangés sans validation ; non : tout est validé")
     a = ap.parse_args()
+
+    if a.remettre_en_validation:
+        emp, reglages = charger(a.racine)
+        configurer_journal_texte(emp.historique)
+        journal = Journal(emp.base)
+        try:
+            t = Traitement(emp, reglages, journal)
+            remis, laisses = t.remettre_en_validation()
+            print(f"{remis} document(s) remis en validation"
+                  + (f" ({laisses} déplacé(s) ou renommé(s) à la main : laissé(s) où ils sont)" if laisses else ""))
+            print("Relecture des documents (plusieurs secondes chacun, ne pas fermer cette fenêtre)...")
+
+            def afficher(k, total):
+                if k % 10 == 0 or k == total:
+                    print(f"  {k} / {total}", flush=True)
+            t.reproposer(afficher=afficher)
+            ranges = t.ranger_surs() if not reglages.validation_systematique else []
+            print(f"Documents sûrs rangés automatiquement : {len(ranges)}")
+            print(f"Documents à valider dans la fenêtre : {journal.nombre_en_attente()}")
+        finally:
+            journal.fermer()
+        return 0
 
     if a.rangement_auto:
         import json

@@ -43,6 +43,14 @@ documents encore en attente sont rangés d'un coup, sans vérification, dans
 `Documents\Historique non trié\AAAA\`. Rien n'est supprimé. Ces documents ne servent pas de
 référence pour reconnaître les patients ; les documents reçus ensuite passent par la validation.
 
+### Remettre en validation
+
+`remettre_en_validation.bat` annule `classer_sans_validation.bat` : les documents rangés
+« (non vérifié) », « A_RENOMMER » ou dans « Historique non trié » reviennent dans la fenêtre.
+Ils sont relus depuis la photo d'origine (long : plusieurs secondes par document) ; si le
+rangement automatique est activé, les documents sûrs sont rangés, les autres attendent la
+validation. Un fichier renommé ou déplacé à la main entre-temps est laissé où il est.
+
 ### Rangement automatique des documents sûrs
 
 Double-clic sur `activer_rangement_auto.bat` (revenir en arrière : `activer_rangement_auto.bat non`).

@@ -450,10 +450,52 @@ class Traitement:
         log.info("Classés sans validation : %s", compte)
         return compte
 
+    def remettre_en_validation(self) -> tuple[int, int]:
+        """Annule « classer_sans_validation » : les documents rangés « (non vérifié) »,
+        « A_RENOMMER » ou « Historique non trié » reviennent dans la fenêtre de validation
+        (sans proposition : `reproposer` les relit ensuite depuis la photo d'origine).
+        Un fichier déplacé ou renommé à la main entre-temps est laissé où il est.
+        Renvoie (remis, laissés)."""
+        remis = laisses = 0
+        with self.verrou:
+            pris: set[str] = set()
+            # Du plus récent au plus ancien : si un fichier a été renommé à la main, un document
+            # rangé après lui a pu reprendre son nom ; le chemin appartient alors au plus récent.
+            for row in self.journal.non_verifies():
+                fichier = Path(row["fichier"]) if row["fichier"] else None
+                if not fichier or not fichier.exists() or str(fichier) in pris:
+                    laisses += 1
+                    continue
+                pris.add(str(fichier))
+                original = self._retrouver_original(row["empreinte"], row["nom_recu"])
+                pdf = deplacer_sans_ecraser(fichier, self.emp.a_verifier,
+                                            f"a_verifier_remis_{remis + 1:04d}{fichier.suffix.lower()}")
+                self.journal.mettre_en_attente(
+                    empreinte=row["empreinte"], pdf=str(pdf), original=str(original) if original else None,
+                    type=row["type"] if row["type"] in (cl.ORDONNANCE, cl.MUTUELLE) else None,
+                    raisons=["à relire"], auto_possible=0, version="")
+                self.journal.mettre_a_jour(row["empreinte"], statut="attente", fichier=str(pdf))
+                remis += 1
+        log.info("Remis en validation : %d (laissés : %d)", remis, laisses)
+        return remis, laisses
+
+    def _retrouver_original(self, emp_fichier: str, nom_recu: str | None) -> Path | None:
+        """Copie archivée de la photo d'origine (même contenu, même nom au suffixe _2 près)."""
+        if not nom_recu or not self.emp.originaux.exists():
+            return None
+        base = Path(nom_recu).stem
+        for p in self.emp.originaux.rglob(f"{base}*"):
+            try:
+                if p.is_file() and empreinte(p) == emp_fichier:
+                    return p
+            except OSError:
+                continue
+        return None
+
     # ---------------------------------------------------------------- nouvelles propositions
 
     def reproposer(self, arret: threading.Event | None = None, relire: bool = True,
-                   seulement: Repertoire | None = None) -> int:
+                   seulement: Repertoire | None = None, afficher=None) -> int:
         """Refait la proposition des documents en attente avec les règles actuelles et
         les patients déjà validés.
 
@@ -470,6 +512,8 @@ class Traitement:
                 break
             if relire:
                 self.progression = (k, len(docs))
+                if afficher:
+                    afficher(k, len(docs))
             original = Path(d["original"]) if d.get("original") else None
             if d.get("lignes"):
                 lignes = json.loads(d["lignes"])

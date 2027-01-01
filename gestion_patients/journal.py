@@ -137,6 +137,12 @@ class Journal:
             "SELECT * FROM fichiers WHERE statut IN ('attente', 'classe', 'classe_non_verifie')").fetchall()
 
     @_protege
+    def non_verifies(self) -> list[sqlite3.Row]:
+        """Documents rangés par « classer sans validation »."""
+        return self.db.execute("SELECT empreinte, nom_recu, fichier, type FROM fichiers "
+                               "WHERE statut = 'classe_non_verifie' ORDER BY traite_le DESC, rowid DESC").fetchall()
+
+    @_protege
     def nom_recu(self, fichier: str) -> str | None:
         r = self.db.execute("SELECT nom_recu FROM fichiers WHERE fichier = ?", (fichier,)).fetchone()
         return r[0] if r else None

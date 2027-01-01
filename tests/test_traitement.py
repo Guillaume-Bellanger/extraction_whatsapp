@@ -586,3 +586,36 @@ def test_transmissions_rangees_par_annee(env):
     t.passe()
     assert (dossier / str(annee) / "TRANSMISSIONS 12-12.pdf").exists()
     assert (dossier / "2025" / "TRANSMISSIONS ancien.pdf").exists()
+
+
+def test_remettre_en_validation_apres_classement_sans_validation(env):
+    emp, reglages, journal, t, recevoir = env
+    autre = ["Docteur Jean EXEMPLE", "RPPS 10101010101", "Thiais, le 28/11/2026",
+             "Monsieur Pierre DUBOIS", "Injection tous les jours"]
+    inconnu = ["Docteur Jean EXEMPLE", "Thiais, le 28/11/2026", "Madame Lucie MARTIN", "Pansement"]
+    recevoir("IMG-20261127-WA0001.jpg", ORDO, 1)
+    t.passe()
+    (doc,) = journal.en_attente()
+    t.valider(doc["id"], "ordonnance", "DUBOIS", "Pierre", None, date(2026, 11, 27))   # patient connu
+    recevoir("IMG-20261128-WA0002.jpg", autre, 2)
+    recevoir("IMG-20261128-WA0003.jpg", inconnu, 3)
+    t.passe()
+    t.classer_sans_validation()
+    assert journal.en_attente() == []
+    deplace = next(p for p in emp.ordonnances.rglob("*MARTIN*"))
+    deplace.rename(deplace.with_name("MARTIN_LUCIE_2026-11-28.pdf"))    # corrigé à la main entre-temps
+    recevoir("IMG-20261129-WA0004.jpg", inconnu[:3] + ["Madame Anne ROUX"], 4)
+    t.passe()
+    t.classer_sans_validation()
+
+    remis, laisses = t.remettre_en_validation()
+    assert (remis, laisses) == (2, 1)
+    assert not [p for p in emp.racine.rglob("*non vérifié*")]
+    vus = []
+    t.reproposer(afficher=lambda k, n: vus.append((k, n)))
+    assert vus == [(1, 2), (2, 2)]
+    reglages.validation_systematique = False
+    (final,) = t.ranger_surs()
+    assert final.name == "DUBOIS_PIERRE_2026-11-28.pdf"
+    (reste,) = journal.en_attente()
+    assert reste["original"] and "WA0004" in reste["original"] and reste["version"]
